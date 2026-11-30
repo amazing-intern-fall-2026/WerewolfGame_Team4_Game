@@ -26,9 +26,41 @@ public sealed class AbilitySystem : MonoBehaviour
     public void SetMatchRunning(bool running)
     {
         MatchIsRunning = running;
-        if (!running) { uses.Clear(); lastNightTargets.Clear(); }
+        if (!running)
+        {
+            uses.Clear();
+            lastNightTargets.Clear();
+            if (RoleManager.Instance?.playerRoles != null)
+            {
+                foreach (var role in RoleManager.Instance.playerRoles.Values)
+                {
+                    if (role is GuardianRole guardianRole)
+                        guardianRole.ResetProtectionHistory();
+                }
+            }
+        }
     }
     public void BeginPhase(GamePhase phase) { uses.Clear(); }
+    public int GetEffectiveNightNumber()
+    {
+        if (nightSystem == null) return 0;
+        int effective = nightSystem.CurrentEffectiveNightNumber();
+        return effective > 0 ? effective : nightSystem.CurrentNightNumber;
+    }
+    public int GetBlockedConsecutiveNightTargetId(PlayerData actor)
+    {
+        if (actor?.roleDefinition == null || !actor.roleDefinition.forbidConsecutiveNightTarget || nightSystem == null)
+            return -1;
+        if (!lastNightTargets.TryGetValue(actor.playerID, out var previous))
+            return -1;
+        return GetEffectiveNightNumber() == previous.night + 1 ? previous.target : -1;
+    }
+    public bool IsConsecutiveNightTargetBlocked(PlayerData actor, PlayerData target)
+    {
+        if (actor == null || target == null) return false;
+        int blockedTargetId = GetBlockedConsecutiveNightTargetId(actor);
+        return blockedTargetId >= 0 && blockedTargetId == target.playerID;
+    }
     public ActionValidationResult ValidateActor(PlayerData actor)
     {
         var result = Validate(actor, null);
@@ -55,9 +87,7 @@ public sealed class AbilitySystem : MonoBehaviour
             return ActionValidationResult.Fail(ActionFailureReason.RepeatedTarget,
                 $"Bạn đã bỏ phiếu cho P{target.playerID + 1:00} rồi.");
         }
-        if (result.IsValid && actor.roleDefinition.forbidConsecutiveNightTarget &&
-            lastNightTargets.TryGetValue(actor.playerID, out var previous) &&
-            nightSystem.CurrentNightNumber == previous.night + 1 && target.playerID == previous.target)
+        if (result.IsValid && IsConsecutiveNightTargetBlocked(actor, target))
             return ActionValidationResult.Fail(ActionFailureReason.RepeatedTarget, "Không thể bảo vệ cùng một người trong hai đêm liên tiếp.");
         return result;
     }
@@ -68,7 +98,17 @@ public sealed class AbilitySystem : MonoBehaviour
         uses.TryGetValue(actor.playerID, out int used);
         uses[actor.playerID] = used + 1;
         if (actor.roleDefinition.usablePhase == GamePhase.Night)
-            lastNightTargets[actor.playerID] = (nightSystem.CurrentNightNumber, target.playerID);
+        {
+            int nightNum = GetEffectiveNightNumber();
+            lastNightTargets[actor.playerID] = (nightNum, target.playerID);
+            if (actor.roleType == RoleType.VillageGuardian &&
+                RoleManager.Instance?.playerRoles != null &&
+                RoleManager.Instance.playerRoles.TryGetValue(actor.playerID, out BaseRole assignedRole) &&
+                assignedRole is GuardianRole guardianRole)
+            {
+                guardianRole.RecordProtectedTarget(target.playerID, nightNum);
+            }
+        }
         actor.hasUseNightAction = true;
         if (actor.roleDefinition.usablePhase == GamePhase.Night)
             nightSystem.QueueAbility(actor, target, actor.roleDefinition);

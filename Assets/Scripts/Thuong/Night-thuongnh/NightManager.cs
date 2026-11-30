@@ -83,6 +83,7 @@ public class NightManager : MonoBehaviour
     private bool bratPeekPending;
     public int PendingActionCount => actions.Count;
     public bool HasPendingWhiteHoundAttack => whiteHoundAttacks.Count > 0;
+    public int CurrentProtectedTargetId => protectedTarget;
     public bool HasUnresolvedNightResolution => actions.Count > 0 || peekActions.Count > 0 || bratPeekPending ||
         monsterTarget != -1 || whiteHoundAttacks.Count > 0 || protectedTarget != -1 || killerTarget != -1;
     private sealed class QueuedAction
@@ -172,7 +173,20 @@ public class NightManager : MonoBehaviour
         PruneInvalidMonsterVotes();
     }
 
-    public void ResetForNewMatch() { evilNightCount = 0; resolvedMonsterNight = -1; ClearActions(); }
+    public void ResetForNewMatch()
+    {
+        evilNightCount = 0;
+        resolvedMonsterNight = -1;
+        if (RoleManager.Instance?.playerRoles != null)
+        {
+            foreach (var role in RoleManager.Instance.playerRoles.Values)
+            {
+                if (role is GuardianRole guardianRole)
+                    guardianRole.ResetProtectionHistory();
+            }
+        }
+        ClearActions();
+    }
     public void ClearActions()
     {
         bool hadPackState = packTargetId != -1 || monsterSelectorId != -1 || monsterAttackLocked ||
@@ -182,6 +196,7 @@ public class NightManager : MonoBehaviour
         peekActions.Clear();
         activeNightAttacks.Clear();
         rescuedAttackEventIds.Clear();
+        protectedBlockedAttackEventIds.Clear();
         monsterPackAttackEventIdsByTarget.Clear();
         whiteHoundAttacks.Clear();
         monsterVoteChoices.Clear();
@@ -671,6 +686,19 @@ public class NightManager : MonoBehaviour
         return attackEventId > 0 && rescuedAttackEventIds.Contains(attackEventId);
     }
 
+    private readonly HashSet<int> protectedBlockedAttackEventIds = new();
+
+    public bool MarkAttackEventProtectedBlocked(int attackEventId)
+    {
+        if (attackEventId <= 0) return false;
+        return protectedBlockedAttackEventIds.Add(attackEventId);
+    }
+
+    public bool IsAttackEventProtectedBlocked(int attackEventId)
+    {
+        return attackEventId > 0 && protectedBlockedAttackEventIds.Contains(attackEventId);
+    }
+
     public void QueueAbility(PlayerData actor, PlayerData target, ThuongRoleDefinition role)
     {
         bool isMonsterPackKill = role != null && role.abilityType == AbilityType.Kill &&
@@ -754,6 +782,7 @@ public class NightManager : MonoBehaviour
         peekActions.Clear();
         activeNightAttacks.Clear();
         rescuedAttackEventIds.Clear();
+        protectedBlockedAttackEventIds.Clear();
         monsterPackAttackEventIdsByTarget.Clear();
         whiteHoundAttacks.Clear();
         monsterVoteChoices.Clear();
@@ -789,6 +818,7 @@ public class NightManager : MonoBehaviour
             if (player == null) continue;
             player.status ??= new PlayerStatus();
             player.status.isProtected = false;
+            StatusEffectSystem.Instance?.RemoveEffect(player, StatusEffectType.Protected);
             player.hasUseNightAction = false;
             if (player.roleType == RoleType.SerpentSpirit)
                 player.serpentNightCount++;
@@ -1655,6 +1685,9 @@ public class NightManager : MonoBehaviour
             }
         }
 
+        // Resolve Shaman Bad Charm while VillageGuardian protection (StatusEffect / isProtected) is still active.
+        NetworkRoleActionBridge.ResolvePendingShamanKill();
+
         foreach (var player in PlayerManager.Instance.players)
             if (player != null) player.status.isProtected = false;
 
@@ -1667,6 +1700,7 @@ public class NightManager : MonoBehaviour
         peekActions.Clear();
         activeNightAttacks.Clear();
         rescuedAttackEventIds.Clear();
+        protectedBlockedAttackEventIds.Clear();
         monsterPackAttackEventIdsByTarget.Clear();
         bratPeekPending = false;
     }

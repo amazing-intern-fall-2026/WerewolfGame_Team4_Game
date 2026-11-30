@@ -231,8 +231,8 @@ public class GameRoleManager : MonoBehaviour
         awaitingShamanSaveFinish = false;
         DayTimer.Instance.StopTimer();
         PlayerManager.Instance.LockPlayers();
-        SetPhase(GamePhase.Night);
         NightManager.Instance.StartNight();
+        SetPhase(GamePhase.Night);
         PhaseTimeRemaining = nightDuration;
         if (WinConditionManager.Instance != null && (HasIntegratedLogic || WinConditionManager.Instance.HasMatchEvaluator(this)))
             WinConditionManager.Instance.CheckWinCondition();

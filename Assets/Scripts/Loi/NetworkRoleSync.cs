@@ -11,6 +11,7 @@ public class NetworkRoleSync : NetworkBehaviour
     public static event Action<bool> OnLocalWhiteHoundAwakenedChanged;
     public static event Action<bool, bool> OnLocalShamanCharmsChanged;
     public static event Action<bool> OnLocalHunterRevengeStateChanged;
+    public static event Action<int, int> OnLocalGuardianProtectionStateChanged;
 
     public RoleType LocalRole { get; private set; }
     public bool HasAssignedRole { get; private set; }
@@ -19,6 +20,17 @@ public class NetworkRoleSync : NetworkBehaviour
     public bool HasUsedKill { get; set; }
     public bool CanHunterRevengeShot { get; private set; }
     public bool HasUsedHunterShot { get; set; }
+    public int LastProtectedTargetId { get; private set; } = -1;
+    public int LastProtectedNight { get; private set; } = -1;
+
+    public int GetBlockedConsecutiveTargetId(int currentNight)
+    {
+        if (LastProtectedTargetId < 0)
+            return -1;
+        if (currentNight <= 0 || LastProtectedNight <= 0)
+            return LastProtectedTargetId;
+        return currentNight == LastProtectedNight + 1 ? LastProtectedTargetId : -1;
+    }
 
     [SerializeField] private ulong testOwnerClientId = ulong.MaxValue;
     public ulong TargetPlayerId => testOwnerClientId != ulong.MaxValue ? testOwnerClientId : OwnerClientId;
@@ -172,6 +184,14 @@ public class NetworkRoleSync : NetworkBehaviour
             HasUsedKill = killUsed;
         }
 
+        bool isGuardianRole = roleType == RoleType.VillageGuardian || (pData != null && pData.roleType == RoleType.VillageGuardian);
+        if (isGuardianRole)
+        {
+            var history = NetworkRoleActionBridge.GetGuardianProtectionHistory(playerID);
+            LastProtectedTargetId = history.targetId;
+            LastProtectedNight = history.night;
+        }
+
         // Nếu chạy local hoặc unit test không có NetworkManager
         if (NetworkManager.Singleton == null)
         {
@@ -180,6 +200,10 @@ public class NetworkRoleSync : NetworkBehaviour
             if (isShamanRole)
             {
                 OnLocalShamanCharmsChanged?.Invoke(HasUsedSave, HasUsedKill);
+            }
+            if (isGuardianRole)
+            {
+                OnLocalGuardianProtectionStateChanged?.Invoke(LastProtectedTargetId, LastProtectedNight);
             }
             return;
         }
@@ -212,6 +236,15 @@ public class NetworkRoleSync : NetworkBehaviour
             SendShamanCharmsToOwnerClient(
                 HasUsedSave,
                 HasUsedKill,
+                OwnerClientId
+            );
+        }
+
+        if (isGuardianRole)
+        {
+            SendGuardianProtectionStateToOwnerClient(
+                LastProtectedTargetId,
+                LastProtectedNight,
                 OwnerClientId
             );
         }
@@ -485,6 +518,66 @@ public class NetworkRoleSync : NetworkBehaviour
         }
     }
 
+    public void SendGuardianProtectionStateToOwnerClient(
+        int lastTargetId,
+        int lastNight,
+        ulong clientId)
+    {
+        ClientRpcParams rpcParams =
+            new ClientRpcParams
+            {
+                Send =
+                    new ClientRpcSendParams
+                    {
+                        TargetClientIds =
+                            new List<ulong>
+                            {
+                                clientId
+                            }
+                    }
+            };
+
+        ReceiveGuardianProtectionStateClientRpc(
+            lastTargetId,
+            lastNight,
+            rpcParams
+        );
+    }
+
+    [ClientRpc]
+    private void ReceiveGuardianProtectionStateClientRpc(
+        int lastTargetId,
+        int lastNight,
+        ClientRpcParams clientRpcParams = default)
+    {
+        LastProtectedTargetId = lastTargetId;
+        LastProtectedNight = lastNight;
+        OnLocalGuardianProtectionStateChanged?.Invoke(lastTargetId, lastNight);
+    }
+
+    public static void SyncGuardianProtectionState(ulong clientId, int lastTargetId, int lastNight)
+    {
+        NetworkRoleSync[] syncs = FindObjectsByType<NetworkRoleSync>(FindObjectsSortMode.None);
+        foreach (var s in syncs)
+        {
+            if (s.TargetPlayerId == clientId)
+            {
+                s.LastProtectedTargetId = lastTargetId;
+                s.LastProtectedNight = lastNight;
+
+                if (NetworkManager.Singleton == null)
+                {
+                    OnLocalGuardianProtectionStateChanged?.Invoke(lastTargetId, lastNight);
+                }
+                else if (NetworkManager.Singleton.IsServer)
+                {
+                    s.SendGuardianProtectionStateToOwnerClient(lastTargetId, lastNight, clientId);
+                }
+                break;
+            }
+        }
+    }
+
     private void OnDestroy()
     {
         if (LocalInstance == this)
@@ -510,6 +603,9 @@ public class NetworkRoleSync : NetworkBehaviour
         CanHunterRevengeShot = false;
         HasUsedHunterShot = false;
         OnLocalHunterRevengeStateChanged?.Invoke(false);
+        LastProtectedTargetId = -1;
+        LastProtectedNight = -1;
+        OnLocalGuardianProtectionStateChanged?.Invoke(-1, -1);
     }
 
     public static void ResetAllRoleSyncs()

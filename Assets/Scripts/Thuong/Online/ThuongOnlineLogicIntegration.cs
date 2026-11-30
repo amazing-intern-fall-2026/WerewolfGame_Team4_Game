@@ -47,6 +47,7 @@ namespace Thuong.Online
             if (voting != null) { voting.AllowVoteChanges = true; voting.AllowSelfVote = false; }
             ObserveRealtimeDeaths();
             abilitySystem.SetMatchRunning(false);
+            ThuongOnlineGuardianAdapter.EnsureGuardianSelfTargetConfigured();
             game.PhaseChanged += HandleOnlineLogicPhaseChanged;
             ThuongOnlineShamanAdapter.EnsureInstalled();
         }
@@ -69,13 +70,16 @@ namespace Thuong.Online
             bool allowShamanSelf = actor.roleType == RoleType.Shaman && !RoleManager.UsesConfiguredAbility(actor) &&
                                    roles != null && roles.playerRoles.TryGetValue(actor.playerID, out BaseRole role) &&
                                    role is ShamanRole shaman && shaman.HasGoodCharm;
+            bool allowLegacySelf = allowShamanSelf || actor.roleType == RoleType.VillageGuardian;
             return players.players.Where(target => target != null &&
                 (roomRules.mode != ThuongMatchMode.RealtimeProximity || actor.roleType != RoleType.VillageGuardian ||
                     CanProtectRealtimeTarget(actor.playerID, target.playerID)) &&
                 (RoleManager.UsesConfiguredAbility(actor)
                     ? TargetValidator.Validate(actor, target, actor.roleDefinition).IsValid &&
-                      (NightManager.IsMonsterPackMember(actor) || game.abilities.Validate(actor, target).FailureReason != ActionFailureReason.RepeatedTarget)
-                    : TargetValidator.ValidateLegacy(actor, target, allowShamanSelf).IsValid))
+                      (NightManager.IsMonsterPackMember(actor)
+                          ? game.abilities.Validate(actor, target).FailureReason != ActionFailureReason.RepeatedTarget
+                          : !game.abilities.IsConsecutiveNightTargetBlocked(actor, target))
+                    : TargetValidator.ValidateLegacy(actor, target, allowLegacySelf).IsValid))
                 .Select(target => target.playerID).ToArray();
         }
         public bool CanTargetLocalAbility(int playerID) => HasLocalRole && localAllowedTargets.Contains(playerID);

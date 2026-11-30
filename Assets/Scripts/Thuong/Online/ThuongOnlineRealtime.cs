@@ -37,7 +37,9 @@ namespace Thuong.Online
         private int realtimeNight = -1;
         private bool sharedRealtimeAttackUsed;
         private readonly Dictionary<int, (int Night, int Target)> realtimeGuardianTargets = new();
-        private int RealtimeNightNumber => NightManager.Instance != null ? NightManager.Instance.CurrentNightNumber : game.currentDay;
+        private int RealtimeNightNumber => NightManager.Instance != null
+            ? (NightManager.Instance.CurrentEffectiveNightNumber() > 0 ? NightManager.Instance.CurrentEffectiveNightNumber() : game.currentDay)
+            : game.currentDay;
         private Sprite corpseSprite;
         private readonly List<LocalInteractionOption> interactionOptions = new();
         private LocalInteractionOption selectedInteraction;
@@ -321,7 +323,7 @@ namespace Thuong.Online
                     { feedback = "Không thể bảo vệ cùng một người hai đêm liên tiếp."; return false; }
                     target.status ??= new PlayerStatus();
                     target.status.isProtected = true;
-                    guardian.lastTarget = target.playerID;
+                    guardian.RecordProtectedTarget(target.playerID, night);
                     realtimeGuardianTargets[actor.playerID] = (night, target.playerID);
                     actor.hasUseNightAction = true;
                     target.NotifyChanged(); actor.NotifyChanged();

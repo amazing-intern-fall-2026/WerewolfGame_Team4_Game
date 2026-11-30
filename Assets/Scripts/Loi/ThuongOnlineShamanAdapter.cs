@@ -89,7 +89,10 @@ public static class ThuongOnlineShamanAdapter
     {
         if (phase != GamePhase.Night)
         {
-            ResolveNightShamanKills();
+            if (NightManager.Instance == null || phase != GamePhase.ResolveNight)
+            {
+                ResolveNightShamanKills();
+            }
             NetworkShamanNotificationUI.Instance?.HidePrompt();
         }
     }
@@ -98,7 +101,11 @@ public static class ThuongOnlineShamanAdapter
     {
         if (next != GamePhase.Night)
         {
-            ResolveNightShamanKills();
+            // Defer pending Shaman Bad Charm kills until NightManager.ResolveNight applies VillageGuardian protection.
+            if (NightManager.Instance == null || next != GamePhase.ResolveNight)
+            {
+                ResolveNightShamanKills();
+            }
             NetworkShamanNotificationUI.Instance?.HidePrompt();
         }
         if (next == GamePhase.RoleReveal || next == GamePhase.Setup || next == GamePhase.GameOver)

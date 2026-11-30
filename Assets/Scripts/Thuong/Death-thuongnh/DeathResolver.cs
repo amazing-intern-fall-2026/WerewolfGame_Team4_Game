@@ -4,7 +4,7 @@ public class DeathResolver:MonoBehaviour
 {
     public static DeathResolver Instance;
     public bool consumeProtectionOnBlock = true;
-    public System.Collections.Generic.List<DeathCause> protectionBlocks = new() { DeathCause.Monster, DeathCause.Killer, DeathCause.Ability };
+    public System.Collections.Generic.List<DeathCause> protectionBlocks = new() { DeathCause.Monster, DeathCause.Killer, DeathCause.Ability, DeathCause.Poison };
     public event System.Action<DeathResult> DeathResolved;
     public event System.Action DeathBatchResolved;
     [System.NonSerialized] public System.Func<PlayerData, bool> ConsumeAdditionalProtection;
@@ -33,6 +33,12 @@ public class DeathResolver:MonoBehaviour
     private void Awake()
     {
         Instance = this;
+        // Scene YAML in OnlineSceneGamePlay / Game may serialize protectionBlocks without Poison.
+        protectionBlocks ??= new System.Collections.Generic.List<DeathCause>();
+        if (!protectionBlocks.Contains(DeathCause.Poison))
+        {
+            protectionBlocks.Add(DeathCause.Poison);
+        }
     }
     public bool TryKillPlayer(int targetID, DeathCause cause)
     {
@@ -87,6 +93,10 @@ public class DeathResolver:MonoBehaviour
                 }
                 else { target.status.isProtected = false; target.NotifyChanged(); }
             }
+            if (request.AttackEventId > 0 && NightManager.Instance != null)
+            {
+                NightManager.Instance.MarkAttackEventProtectedBlocked(request.AttackEventId);
+            }
             return Publish(request, DeathOutcome.Prevented, $"{target.DisplayName} được bảo vệ và sống sót.");
         }
         if (target.status.isCharmed &&
@@ -97,7 +107,13 @@ public class DeathResolver:MonoBehaviour
 
         if (!request.BypassProtection && protectionBlocks.Contains(cause) &&
             ConsumeAdditionalProtection?.Invoke(target) == true)
+        {
+            if (request.AttackEventId > 0 && NightManager.Instance != null)
+            {
+                NightManager.Instance.MarkAttackEventProtectedBlocked(request.AttackEventId);
+            }
             return Publish(request, DeathOutcome.Prevented, $"{target.DisplayName} được bùa bảo vệ và sống sót.");
+        }
 
         if (target.roleType == RoleType.WhiteHound &&
             sourceRole == RoleType.DogSpirit && !target.isWhiteHoundAwakened)
