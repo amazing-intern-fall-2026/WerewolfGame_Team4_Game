@@ -25,7 +25,7 @@ MonoBehaviour:
   sharedNightKill: 0
   forbidConsecutiveNightTarget: 1
   usablePhase: 7
-  allowSelfTarget: 0
+  allowSelfTarget: 1
   canTargetDead: 0
   targetFactionRule: 0
   maxUsesPerPhase: 1

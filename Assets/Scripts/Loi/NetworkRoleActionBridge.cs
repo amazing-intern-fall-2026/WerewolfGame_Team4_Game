@@ -59,6 +59,7 @@ public class NetworkRoleActionBridge : MonoBehaviour
         bittenWhiteHoundPlayerIds.Clear();
         ClearPendingShamanKill();
         ResetShamanCharms();
+        ResetGuardianProtectionHistory();
         ResetNightActions();
         Debug.Log("ROLE ACTION BRIDGE: Reset For New Match hoàn tất.");
     }
@@ -72,9 +73,47 @@ public class NetworkRoleActionBridge : MonoBehaviour
         else
         {
             ResetShamanCharms();
+            ResetGuardianProtectionHistory();
             ClearPendingShamanKill();
         }
         Debug.Log("ROLE ACTION BRIDGE: ResetAllRoleActionBridgeData hoàn tất.");
+    }
+
+    private static readonly Dictionary<int, (int targetId, int night)> serverGuardianProtectionHistory =
+        new Dictionary<int, (int targetId, int night)>();
+
+    public static (int targetId, int night) GetGuardianProtectionHistory(int playerId)
+    {
+        return serverGuardianProtectionHistory.TryGetValue(playerId, out var history)
+            ? history
+            : (-1, -1);
+    }
+
+    public static void ResetGuardianProtectionHistory()
+    {
+        serverGuardianProtectionHistory.Clear();
+        if (RoleManager.Instance?.playerRoles != null)
+        {
+            foreach (var role in RoleManager.Instance.playerRoles.Values)
+            {
+                if (role is GuardianRole guardianRole)
+                    guardianRole.ResetProtectionHistory();
+            }
+        }
+    }
+
+    public static int GetCurrentEffectiveNightCycle()
+    {
+        if (NightManager.Instance != null)
+        {
+            int nightNum = NightManager.Instance.CurrentEffectiveNightNumber();
+            if (nightNum > 0) return nightNum;
+        }
+        if (NetworkPhaseSync.Instance != null && NetworkPhaseSync.Instance.CurrentNightCycle.Value > 0)
+            return NetworkPhaseSync.Instance.CurrentNightCycle.Value;
+        if (GameRoleManager.Instance != null && GameRoleManager.Instance.currentDay > 0)
+            return GameRoleManager.Instance.currentDay;
+        return 0;
     }
 
     // =========================================================
@@ -164,7 +203,7 @@ public class NetworkRoleActionBridge : MonoBehaviour
                     target,
                     DeathCause.Poison,
                     source: sourcePlayer,
-                    bypassProtection: true,
+                    bypassProtection: false,
                     sourceRole: RoleType.Shaman
                 );
                 var outcome = DeathResolver.Instance.TryKill(deathReq);
@@ -172,6 +211,17 @@ public class NetworkRoleActionBridge : MonoBehaviour
             }
             else
             {
+                bool isProtected =
+                    (target.status != null && target.status.isProtected) ||
+                    target.HasEffect(StatusEffectType.Protected) ||
+                    (NightManager.Instance != null && NightManager.Instance.CurrentProtectedTargetId == targetId);
+
+                if (isProtected)
+                {
+                    Debug.Log($"[NetworkRoleActionBridge] ResolvePendingShamanKill | Bảo vệ đã chặn bùa giết của Shaman lên Player {targetId + 1}");
+                    continue;
+                }
+
                 target.isAlive = false;
                 target.hasDeathRecord = true;
                 target.lastDeathCause = DeathCause.Poison;
@@ -1318,37 +1368,11 @@ public class NetworkRoleActionBridge : MonoBehaviour
         bool success;
 
         // =====================================================
-        // GUARDIAN SELF PROTECT
+        // VILLAGE GUARDIAN PROTECT (SELF & ALL ALIVE PLAYERS INCLUDING SHAMAN)
         // =====================================================
 
-        if (
-            role.roleType == RoleType.VillageGuardian &&
-            requesterID == targetID
-        )
+        if (role.roleType == RoleType.VillageGuardian)
         {
-            GuardianRole guardianRole =
-                role as GuardianRole;
-
-            if (guardianRole == null)
-            {
-                Debug.LogError(
-                    "ROLE ACTION BRIDGE | "
-                    + "Không tìm thấy GuardianRole."
-                );
-
-                SendResult(
-                    requesterClientId,
-                    false,
-                    "Không tìm thấy GuardianRole!"
-                );
-
-                return;
-            }
-
-            // =================================================
-            // REQUESTER VALIDATION
-            // =================================================
-
             if (requester == null || !requester.isAlive)
             {
                 SendResult(
@@ -1356,7 +1380,6 @@ public class NetworkRoleActionBridge : MonoBehaviour
                     false,
                     "Người chơi đã bị loại."
                 );
-
                 return;
             }
 
@@ -1367,53 +1390,101 @@ public class NetworkRoleActionBridge : MonoBehaviour
                     false,
                     "Role này không có kỹ năng chủ động ban đêm."
                 );
-
                 return;
             }
 
-            // =================================================
-            // KHÔNG CHECK requester.hasUseNightAction Ở ĐÂY
-            // =================================================
-            //
-            // NetworkPlayerAction đã quản lý việc dùng Skill
-            // theo CurrentNightCycle.
-            //
-            // Night 1 → dùng được
-            // Night 2 → dùng lại được
-            // Night 3 → dùng lại được
-            //
-            // Nếu dùng lại trong cùng Night,
-            // NetworkPlayerAction sẽ chặn.
+            bool isNight =
+                (NetworkPhaseSync.Instance != null && NetworkPhaseSync.Instance.CurrentPhase.Value == GamePhase.Night) ||
+                (NetworkPhaseSync.Instance == null && (GameRoleManager.Instance == null ||
+                    (ThuongLogicSceneScope.IsActive
+                        ? GameRoleManager.Instance.currentPhase == GamePhase.Night
+                        : GameRoleManager.Instance.currentState == GameState.Night)));
 
-            Debug.Log(
-                "ROLE ACTION BRIDGE | "
-                + "Guardian tự bảo vệ | Player "
-                + (requesterID + 1)
-            );
-
-            // =================================================
-            // DEV2 GUARDIAN LOGIC
-            // =================================================
-            //
-            // Gọi trực tiếp GuardianRole để giữ nguyên
-            // logic Dev2:
-            //
-            // - Có thể tự bảo vệ
-            // - Không thể bảo vệ cùng một người
-            //   trong hai đêm liên tiếp
-            //
-
-            success =
-                guardianRole.TryUseNightAbility(
-                    targetID,
-                    out string guardianFeedback
+            if (!isNight)
+            {
+                SendResult(
+                    requesterClientId,
+                    false,
+                    "Chỉ có thể sử dụng kỹ năng bảo vệ vào ban đêm."
                 );
+                return;
+            }
+
+            PlayerData guardianTarget = PlayerManager.Instance?.GetplayerByID(targetID);
+            if (guardianTarget == null || !guardianTarget.isAlive)
+            {
+                SendResult(
+                    requesterClientId,
+                    false,
+                    "Mục tiêu không hợp lệ hoặc đã chết."
+                );
+                return;
+            }
+
+            int currentNight = GetCurrentEffectiveNightCycle();
+            bool usedInCurrentNight = requester.hasUseNightAction &&
+                (currentNight <= 0 ||
+                 (serverGuardianProtectionHistory.TryGetValue(requesterID, out var sameNightHistory) &&
+                  sameNightHistory.night == currentNight));
+            if (usedInCurrentNight)
+            {
+                SendResult(
+                    requesterClientId,
+                    false,
+                    "Bạn đã sử dụng kỹ năng trong đêm nay."
+                );
+                return;
+            }
+
+            GuardianRole guardianRole = role as GuardianRole;
+            bool blockedByServerHistory = false;
+            if (serverGuardianProtectionHistory.TryGetValue(requesterID, out var previousHistory) &&
+                previousHistory.targetId == targetID)
+            {
+                blockedByServerHistory = currentNight <= 0 || previousHistory.night <= 0
+                    ? true
+                    : currentNight == previousHistory.night + 1;
+            }
+
+            if (blockedByServerHistory ||
+                (guardianRole != null && guardianRole.GetBlockedConsecutiveTargetId(currentNight) == targetID) ||
+                (AbilitySystem.Instance != null && AbilitySystem.Instance.IsConsecutiveNightTargetBlocked(requester, guardianTarget)))
+            {
+                const string repeatedMsg = "Không thể bảo vệ cùng một người trong hai đêm liên tiếp.";
+                Debug.LogWarning("ROLE ACTION BRIDGE | Guardian từ chối bảo vệ | " + repeatedMsg);
+                SendResult(requesterClientId, false, repeatedMsg);
+                return;
+            }
+
+            string guardianFeedback;
+            if (RoleManager.UsesConfiguredAbility(requester) && AbilitySystem.Instance != null)
+            {
+                ThuongOnlineGuardianAdapter.ConfigureDefinition(requester.roleDefinition);
+                var abilityResult = AbilitySystem.Instance.TryUseAbility(requester, guardianTarget);
+                success = abilityResult.IsValid;
+                guardianFeedback = abilityResult.Message;
+            }
+            else if (guardianRole != null)
+            {
+                success = guardianRole.TryUseNightAbility(targetID, out guardianFeedback);
+            }
+            else if (NightManager.Instance != null)
+            {
+                NightManager.Instance.SetProtectedTarget(targetID);
+                success = true;
+                guardianFeedback = $"Đã chọn bảo vệ Player {targetID + 1}.";
+            }
+            else
+            {
+                success = false;
+                guardianFeedback = "Không tìm thấy hệ thống xử lý ban đêm.";
+            }
 
             if (!success)
             {
                 Debug.LogWarning(
                     "ROLE ACTION BRIDGE | "
-                    + "Guardian từ chối tự bảo vệ | "
+                    + "Guardian từ chối bảo vệ | "
                     + guardianFeedback
                 );
 
@@ -1422,13 +1493,16 @@ public class NetworkRoleActionBridge : MonoBehaviour
                     false,
                     guardianFeedback
                 );
-
                 return;
             }
 
+            requester.hasUseNightAction = true;
+            serverGuardianProtectionHistory[requesterID] = (targetID, currentNight);
+            guardianRole?.RecordProtectedTarget(targetID, currentNight);
+            NetworkRoleSync.SyncGuardianProtectionState((ulong)requesterID, targetID, currentNight);
+
             Debug.Log(
-                "ROLE ACTION BRIDGE | "
-                + "Guardian tự bảo vệ thành công."
+                $"ROLE ACTION BRIDGE | Guardian (Player {requesterID + 1}) bảo vệ Player {targetID + 1} ({guardianTarget.roleType}) thành công ở đêm {currentNight}."
             );
 
             SendResult(
@@ -1436,7 +1510,6 @@ public class NetworkRoleActionBridge : MonoBehaviour
                 true,
                 guardianFeedback
             );
-
             return;
         }
 

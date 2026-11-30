@@ -121,6 +121,43 @@ public class NetworkTargetListUI : MonoBehaviour
         }
     }
 
+    private RoleType ResolveLocalRoleForTargetUI(int localPlayerID)
+    {
+        if (simulatedRoleForTest.HasValue)
+        {
+            return simulatedRoleForTest.Value;
+        }
+
+        if (NetworkRoleSync.LocalInstance != null && NetworkRoleSync.LocalInstance.HasAssignedRole)
+        {
+            return NetworkRoleSync.LocalInstance.LocalRole;
+        }
+
+        if (NetworkSkillUI.Instance != null && NetworkSkillUI.Instance.IsSerpentSpirit)
+        {
+            return RoleType.SerpentSpirit;
+        }
+
+        var session = Thuong.Online.ThuongOnlineSession.Active;
+        if (session != null && session.HasLocalRole)
+        {
+            return session.GetPrivateRole();
+        }
+
+        if (localPlayerID >= 0 && PlayerManager.Instance != null)
+        {
+            PlayerData localData = PlayerManager.Instance.GetplayerByID(localPlayerID);
+            if (localData != null)
+            {
+                return localData.roleType;
+            }
+        }
+
+        return NetworkRoleSync.LocalInstance != null
+            ? NetworkRoleSync.LocalInstance.LocalRole
+            : RoleType.Villager;
+    }
+
     public bool RequiresConfirmation()
     {
         if (isPairSelectionMode)
@@ -128,30 +165,8 @@ public class NetworkTargetListUI : MonoBehaviour
             return true;
         }
 
-        if (simulatedRoleForTest.HasValue)
-        {
-            return simulatedRoleForTest.Value == RoleType.SerpentSpirit;
-        }
-
-        RoleType localRole = RoleType.Villager;
-        if (NetworkRoleSync.LocalInstance != null && NetworkRoleSync.LocalInstance.HasAssignedRole)
-        {
-            localRole = NetworkRoleSync.LocalInstance.LocalRole;
-        }
-        else if (NetworkSkillUI.Instance != null && NetworkSkillUI.Instance.IsSerpentSpirit)
-        {
-            localRole = RoleType.SerpentSpirit;
-        }
-        else
-        {
-            var session = Thuong.Online.ThuongOnlineSession.Active;
-            if (session != null && session.HasLocalRole)
-            {
-                localRole = session.GetPrivateRole();
-            }
-        }
-
-        return localRole == RoleType.SerpentSpirit;
+        RoleType localRole = ResolveLocalRoleForTargetUI(-1);
+        return localRole == RoleType.SerpentSpirit || localRole == RoleType.VillageGuardian;
     }
 
     public void SetSimulatedRoleForTest(RoleType? role)
@@ -188,7 +203,27 @@ public class NetworkTargetListUI : MonoBehaviour
 
         if (selectedTargetNameText != null)
         {
-            selectedTargetNameText.text = isPairSelectionMode ? "Hãy chọn 2 người chơi để ghép đôi." : "Chưa chọn mục tiêu";
+            bool isGuardian = ResolveLocalRoleForTargetUI(-1) == RoleType.VillageGuardian;
+            selectedTargetNameText.text = isPairSelectionMode
+                ? "Hãy chọn 2 người chơi để ghép đôi."
+                : (isGuardian ? "Chọn người chơi cần bảo vệ" : "Chưa chọn mục tiêu");
+        }
+
+        if (confirmAttackButton != null && !isPairSelectionMode)
+        {
+            bool isGuardian = ResolveLocalRoleForTargetUI(-1) == RoleType.VillageGuardian;
+            var txt = confirmAttackButton.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            if (txt != null)
+            {
+                txt.text = isGuardian ? "XÁC NHẬN BẢO VỆ" : "XÁC NHẬN TẤN CÔNG";
+            }
+            var img = confirmAttackButton.GetComponent<UnityEngine.UI.Image>();
+            if (img != null)
+            {
+                img.color = isGuardian
+                    ? new Color(0.16f, 0.56f, 0.34f, 1f)
+                    : new Color(0.78f, 0.14f, 0.14f, 1f);
+            }
         }
 
         if (selectedAvatarImage != null)
@@ -618,6 +653,28 @@ public class NetworkTargetListUI : MonoBehaviour
         confirmPanel.SetActive(false);
     }
 
+    private void ApplyConfirmButtonPresentation(bool isGuardian)
+    {
+        if (confirmAttackButton == null || isPairSelectionMode)
+        {
+            return;
+        }
+
+        var txt = confirmAttackButton.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+        if (txt != null)
+        {
+            txt.text = isGuardian ? "XÁC NHẬN BẢO VỆ" : "XÁC NHẬN TẤN CÔNG";
+        }
+
+        var img = confirmAttackButton.GetComponent<UnityEngine.UI.Image>();
+        if (img != null)
+        {
+            img.color = isGuardian
+                ? new Color(0.16f, 0.56f, 0.34f, 1f)
+                : new Color(0.78f, 0.14f, 0.14f, 1f);
+        }
+    }
+
     private static TMPro.TMP_FontAsset GetUIFont()
     {
         TMPro.TMP_FontAsset font = null;
@@ -689,6 +746,59 @@ public class NetworkTargetListUI : MonoBehaviour
         ShowTargetList(currentSubActionId);
     }
 
+    private int GetBlockedGuardianConsecutiveTargetId(int localPlayerID)
+    {
+        int currentNight = NetworkRoleActionBridge.GetCurrentEffectiveNightCycle();
+
+        if (NetworkRoleSync.LocalInstance != null &&
+            (!NetworkRoleSync.LocalInstance.HasAssignedRole || NetworkRoleSync.LocalInstance.LocalRole == RoleType.VillageGuardian))
+        {
+            int syncedBlocked = NetworkRoleSync.LocalInstance.GetBlockedConsecutiveTargetId(currentNight);
+            if (syncedBlocked >= 0)
+            {
+                return syncedBlocked;
+            }
+        }
+
+        if (localPlayerID >= 0)
+        {
+            var bridgeHistory = NetworkRoleActionBridge.GetGuardianProtectionHistory(localPlayerID);
+            if (bridgeHistory.targetId >= 0)
+            {
+                if (currentNight <= 0 || bridgeHistory.night <= 0 || currentNight == bridgeHistory.night + 1)
+                {
+                    return bridgeHistory.targetId;
+                }
+            }
+
+            if (PlayerManager.Instance != null)
+            {
+                PlayerData localData = PlayerManager.Instance.GetplayerByID(localPlayerID);
+                if (AbilitySystem.Instance != null && localData != null)
+                {
+                    int abilityBlocked = AbilitySystem.Instance.GetBlockedConsecutiveNightTargetId(localData);
+                    if (abilityBlocked >= 0)
+                    {
+                        return abilityBlocked;
+                    }
+                }
+            }
+
+            if (RoleManager.Instance?.playerRoles != null &&
+                RoleManager.Instance.playerRoles.TryGetValue(localPlayerID, out BaseRole role) &&
+                role is GuardianRole guardianRole)
+            {
+                int roleBlocked = guardianRole.GetBlockedConsecutiveTargetId(currentNight);
+                if (roleBlocked >= 0)
+                {
+                    return roleBlocked;
+                }
+            }
+        }
+
+        return -1;
+    }
+
     public void ShowTargetList(int subActionId = 0)
     {
         currentSubActionId = subActionId;
@@ -699,10 +809,55 @@ public class NetworkTargetListUI : MonoBehaviour
             targetPanel.SetActive(true);
         }
 
-        bool isConfirmationRequired = RequiresConfirmation();
+        ClearCards();
+
+        NetworkManager networkManager =
+            NetworkManager.Singleton;
+
+        int localPlayerID = -1;
+
+        PlayerController[] players =
+            FindObjectsByType<PlayerController>(
+                FindObjectsSortMode.None
+            );
+
+        foreach (PlayerController player in players)
+        {
+            if (player != null && player.IsOwner)
+            {
+                localPlayerID = (int)player.OwnerClientId;
+                break;
+            }
+        }
+
+        if (localPlayerID < 0 && NetworkRoleSync.LocalInstance != null)
+        {
+            localPlayerID = (int)NetworkRoleSync.LocalInstance.TargetPlayerId;
+        }
+        else if (localPlayerID < 0 && networkManager != null && (networkManager.IsClient || networkManager.IsServer))
+        {
+            localPlayerID = (int)networkManager.LocalClientId;
+        }
+        else if (localPlayerID < 0 && PlayerManager.Instance?.players != null)
+        {
+            foreach (PlayerData pd in PlayerManager.Instance.players)
+            {
+                if (pd != null && pd.roleType == RoleType.VillageGuardian)
+                {
+                    localPlayerID = pd.playerID;
+                    break;
+                }
+            }
+        }
+
+        RoleType localRole = ResolveLocalRoleForTargetUI(localPlayerID);
+        bool isGuardian = localRole == RoleType.VillageGuardian;
+
+        bool isConfirmationRequired = RequiresConfirmation() || isGuardian;
         if (isConfirmationRequired)
         {
             EnsureConfirmationUI();
+            ApplyConfirmButtonPresentation(isGuardian);
             if (confirmPanel != null)
             {
                 confirmPanel.SetActive(true);
@@ -716,79 +871,32 @@ public class NetworkTargetListUI : MonoBehaviour
             }
         }
 
-        ClearCards();
-
-        NetworkManager networkManager =
-            NetworkManager.Singleton;
-
-        if (networkManager == null)
-        {
-            Debug.LogWarning(
-                "TARGET LIST: Không tìm thấy NetworkManager!"
-            );
-
-            return;
-        }
-
-        int localPlayerID = -1;
-
-        PlayerController[] players =
-            FindObjectsByType<PlayerController>(
-                FindObjectsSortMode.None
-            );
-
-        foreach (PlayerController player in players)
-        {
-            if (!player.IsOwner)
-                continue;
-
-            localPlayerID =
-                (int)player.OwnerClientId;
-
-            break;
-        }
-
         Debug.Log(
             "TARGET LIST: Local Player ID = "
             + localPlayerID
         );
 
-        if (players == null ||
-            players.Length == 0)
+        bool usePlayerManagerFallback =
+            (players == null || players.Length == 0 || networkManager == null) &&
+            PlayerManager.Instance != null &&
+            PlayerManager.Instance.players != null &&
+            PlayerManager.Instance.players.Count > 0;
+
+        if (!usePlayerManagerFallback && (networkManager == null || players == null || players.Length == 0))
         {
             Debug.LogWarning(
-                "TARGET LIST: Chưa tìm thấy Player Network nào!"
+                "TARGET LIST: Không tìm thấy danh sách người chơi hợp lệ!"
             );
-
             return;
         }
 
-        Debug.Log(
-            "TARGET LIST: Tìm thấy "
-            + players.Length
-            + " Player Network."
-        );
-
-        // ==========================================
-        // LẤY ROLE CỦA PLAYER LOCAL
-        // ==========================================
-
-        RoleType localRole =
-            RoleType.Villager;
-
-        if (NetworkRoleSync.LocalInstance != null)
-        {
-            localRole =
-                NetworkRoleSync.LocalInstance.LocalRole;
-        }
-
-        bool isGuardian =
-            localRole == RoleType.VillageGuardian;
-
         // Pháp Sư (Shaman) được phép dùng Bùa Lợi (subActionId == 1) tự cứu bản thân
+        // Bảo vệ (VillageGuardian) được phép tự bảo vệ bản thân
         // WeaverOfFate (Ghép đôi) cho phép chọn bản thân là một trong hai người
         bool allowSelfTarget =
             isGuardian || (localRole == RoleType.Shaman && currentSubActionId == 1) || currentSubActionId < 0 || isPairSelectionMode;
+
+        int blockedGuardianTargetId = isGuardian ? GetBlockedGuardianConsecutiveTargetId(localPlayerID) : -1;
 
         Debug.Log(
             "TARGET LIST: Local Role = "
@@ -797,6 +905,72 @@ public class NetworkTargetListUI : MonoBehaviour
             + currentSubActionId
             + " | AllowSelfTarget = "
             + allowSelfTarget
+            + " | BlockedConsecutiveTargetId = "
+            + blockedGuardianTargetId
+        );
+
+        if (playerCardPrefab == null)
+        {
+            Debug.LogWarning(
+                "TARGET LIST: "
+                + "Player Card Prefab đang NULL!"
+            );
+            return;
+        }
+
+        if (cardContainer == null)
+        {
+            Debug.LogWarning(
+                "TARGET LIST: "
+                + "Card Container đang NULL!"
+            );
+            return;
+        }
+
+        if (usePlayerManagerFallback)
+        {
+            foreach (PlayerData pd in PlayerManager.Instance.players)
+            {
+                if (pd == null)
+                    continue;
+
+                int playerID = pd.playerID;
+                if (!allowSelfTarget && playerID == localPlayerID)
+                    continue;
+                if (isGuardian && blockedGuardianTargetId >= 0 && playerID == blockedGuardianTargetId)
+                    continue;
+                if (pd.isDisconnected || PlayerManager.Instance.IsDisconnected(playerID) || !PlayerManager.Instance.IsActivePlayer(playerID))
+                    continue;
+                if (isGuardian && !pd.isAlive)
+                    continue;
+
+                GameObject card = Instantiate(playerCardPrefab, cardContainer);
+                NetworkTargetCardUI cardUI = card.GetComponent<NetworkTargetCardUI>();
+                if (cardUI == null)
+                {
+                    Destroy(card);
+                    continue;
+                }
+
+                string rawName = string.IsNullOrWhiteSpace(pd.playerName) ? $"Player {playerID + 1}" : pd.playerName;
+                string prefix = $"P{playerID + 1:00}";
+                string displayName = rawName.StartsWith(prefix + " ", System.StringComparison.OrdinalIgnoreCase)
+                    ? rawName
+                    : $"{prefix}  {rawName}";
+                if (allowSelfTarget && playerID == localPlayerID)
+                {
+                    displayName += " (Bản thân)";
+                }
+
+                cardUI.Setup(playerID, displayName, pd.isAlive, currentSubActionId);
+            }
+            return;
+        }
+
+        Debug.Log(
+            "TARGET LIST: Tìm thấy "
+            + players.Length
+            + " Player Network."
         );
 
         // ==========================================
@@ -822,24 +996,9 @@ public class NetworkTargetListUI : MonoBehaviour
                 continue;
             }
 
-            if (playerCardPrefab == null)
+            if (isGuardian && blockedGuardianTargetId >= 0 && playerID == blockedGuardianTargetId)
             {
-                Debug.LogWarning(
-                    "TARGET LIST: "
-                    + "Player Card Prefab đang NULL!"
-                );
-
-                return;
-            }
-
-            if (cardContainer == null)
-            {
-                Debug.LogWarning(
-                    "TARGET LIST: "
-                    + "Card Container đang NULL!"
-                );
-
-                return;
+                continue;
             }
 
             NetworkPlayerStateSync stateSync =
@@ -857,28 +1016,6 @@ public class NetworkTargetListUI : MonoBehaviour
                 notInServerClients ||
                 (PlayerManager.Instance != null && !PlayerManager.Instance.IsActivePlayer(playerID)))
             {
-                continue;
-            }
-
-            GameObject card =
-                Instantiate(
-                    playerCardPrefab,
-                    cardContainer
-                );
-
-            NetworkTargetCardUI cardUI =
-                card.GetComponent<NetworkTargetCardUI>();
-
-            if (cardUI == null)
-            {
-                Debug.LogWarning(
-                    "TARGET LIST: "
-                    + "PlayerCard chưa có "
-                    + "NetworkTargetCardUI!"
-                );
-
-                Destroy(card);
-
                 continue;
             }
 
@@ -904,6 +1041,33 @@ public class NetworkTargetListUI : MonoBehaviour
                 {
                     isAlive = false;
                 }
+            }
+
+            if (isGuardian && !isAlive)
+            {
+                continue;
+            }
+
+            GameObject card =
+                Instantiate(
+                    playerCardPrefab,
+                    cardContainer
+                );
+
+            NetworkTargetCardUI cardUI =
+                card.GetComponent<NetworkTargetCardUI>();
+
+            if (cardUI == null)
+            {
+                Debug.LogWarning(
+                    "TARGET LIST: "
+                    + "PlayerCard chưa có "
+                    + "NetworkTargetCardUI!"
+                );
+
+                Destroy(card);
+
+                continue;
             }
 
             // ==========================================

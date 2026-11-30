@@ -751,6 +751,7 @@ namespace Thuong.Online
             game.enabled = false;
             ConfigureMapEventForMatch();
             ApplyRoomRulesForMatch();
+            ThuongOnlineGuardianAdapter.EnsureGuardianSelfTargetConfigured();
             roles.rolePoolOverride = roomRules.AllowedRoles;
             roles.exactRolePoolOverride = selectedPool;
             try { game.BeginGame(); }

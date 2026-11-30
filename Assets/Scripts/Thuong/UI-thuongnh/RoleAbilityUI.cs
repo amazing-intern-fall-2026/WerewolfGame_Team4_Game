@@ -21,6 +21,8 @@ public class RoleAbilityUI : MonoBehaviour
     private Button shamanGoodCharmButton;
     private Button shamanBadCharmButton;
     private Button hunterTrapButton;
+    private Button confirmTargetButton;
+    private Button cancelTargetButton;
     private TMP_Text openLabel;
     private TMP_Text playerLabel;
     private TMP_Text roleLabel;
@@ -63,6 +65,7 @@ public class RoleAbilityUI : MonoBehaviour
     private string targetFailureFeedback;
     private bool selectingHunterTrap;
     private int firstLoverTargetID = -1;
+    private int selectedGuardianTargetID = -1;
     private bool onlineGoodCharm;
 
     private static Color Hex(string value)
@@ -311,7 +314,10 @@ public class RoleAbilityUI : MonoBehaviour
         scroll.horizontal = false;
         scroll.vertical = true;
         scroll.movementType = ScrollRect.MovementType.Clamped;
-        ActionButton("Cancel", targetView.transform, "HỦY / QUAY LẠI",
+        confirmTargetButton = ActionButton("Confirm target", targetView.transform, "XÁC NHẬN BẢO VỆ",
+            new Vector2(.06f, .04f), new Vector2(.49f, .16f), "#2E7D5B", ConfirmGuardianTarget);
+        confirmTargetButton.gameObject.SetActive(false);
+        cancelTargetButton = ActionButton("Cancel", targetView.transform, "HỦY / QUAY LẠI",
             new Vector2(.06f, .04f), new Vector2(.95f, .16f), "#425A63", CancelTargets);
 
         resultView = Panel("Action result", right, Vector2.zero, Vector2.one,
@@ -866,6 +872,7 @@ public class RoleAbilityUI : MonoBehaviour
     private void OpenTargets()
     {
         targetFailureFeedback = null;
+        selectedGuardianTargetID = -1;
         PlayerData player = PlayerManager.Instance?.GetplayerByID(localPlayerID);
         bool canSetHunterTrap = CanSetHunterTrap(player, GameRoleManager.Instance);
         if (player == null || (!HasActiveAbility(player) && !canSetHunterTrap))
@@ -1126,6 +1133,9 @@ public class RoleAbilityUI : MonoBehaviour
                 allowed = allowed && IsTargetInDogSpiritTiedList(online, pair.Key);
             }
             bool isMyChoice = isLocalMonsterPack && !isDecisionActive && myVoteId >= 0 && pair.Key == myVoteId;
+            bool isGuardianSelected = !isLocalMonsterPack && !selectingHunterTrap &&
+                player?.roleType == RoleType.VillageGuardian &&
+                selectedGuardianTargetID >= 0 && pair.Key == selectedGuardianTargetID;
             bool isLeadingTarget = isLocalMonsterPack && !isDecisionActive && packTargetId >= 0 && pair.Key == packTargetId;
             bool isConfirmedTarget = isLocalMonsterPack && isLocked && packTargetId >= 0 && pair.Key == packTargetId;
             pair.Value.gameObject.SetActive(allowed);
@@ -1137,6 +1147,8 @@ public class RoleAbilityUI : MonoBehaviour
                 {
                     if (isDecisionActive)
                         btnLabel.text = TargetDisplayLabel(target);
+                    else if (isGuardianSelected)
+                        btnLabel.text = TargetDisplayLabel(target) + " [ĐANG CHỌN - XÁC NHẬN]";
                     else
                         btnLabel.text = isMyChoice
                             ? TargetDisplayLabel(target) + " [ĐÃ CHỌN]"
@@ -1156,7 +1168,7 @@ public class RoleAbilityUI : MonoBehaviour
                         ? Hex("#9C3D3D")
                         : isDecisionActive
                             ? (canLocalDecide ? Hex("#B06A2E") : Hex("#4E5D64"))
-                            : isMyChoice
+                            : (isMyChoice || isGuardianSelected)
                                 ? Hex("#2E7D5B")
                                 : (isLeadingTarget
                                     ? Hex("#9C3D3D")
@@ -1165,6 +1177,31 @@ public class RoleAbilityUI : MonoBehaviour
             }
             if (allowed) activeCount++;
         }
+        bool guardianConfirmMode = !isLocalMonsterPack && !selectingHunterTrap &&
+                                   player?.roleType == RoleType.VillageGuardian;
+        if (guardianConfirmMode && selectedGuardianTargetID >= 0)
+        {
+            PlayerData selectedData = PlayerManager.Instance?.GetplayerByID(selectedGuardianTargetID);
+            if (!ValidateTarget(player, selectedData).IsValid)
+            {
+                selectedGuardianTargetID = -1;
+            }
+        }
+        if (confirmTargetButton != null)
+        {
+            confirmTargetButton.gameObject.SetActive(guardianConfirmMode);
+            confirmTargetButton.interactable = guardianConfirmMode && canUse && selectedGuardianTargetID >= 0;
+        }
+        if (cancelTargetButton != null)
+        {
+            var cancelRect = cancelTargetButton.GetComponent<RectTransform>();
+            if (cancelRect != null)
+            {
+                cancelRect.anchorMin = new Vector2(guardianConfirmMode ? .52f : .06f, .04f);
+                cancelRect.anchorMax = new Vector2(.95f, .16f);
+            }
+        }
+
         if (!canUse || isLocked || isDecisionActive)
         {
             string packSummary = isLocalMonsterPack ? GetMonsterPackStatusLine(online, player) : string.Empty;
@@ -1174,6 +1211,13 @@ public class RoleAbilityUI : MonoBehaviour
         {
             string packSummary = GetMonsterPackStatusLine(online, player);
             if (!string.IsNullOrEmpty(packSummary)) targetFeedbackLabel.text = packSummary;
+        }
+        else if (guardianConfirmMode && selectedGuardianTargetID >= 0)
+        {
+            PlayerData selected = PlayerManager.Instance?.GetplayerByID(selectedGuardianTargetID);
+            targetFeedbackLabel.text = selected != null
+                ? $"Đang chọn bảo vệ {TargetDisplayLabel(selected)}. Bấm XÁC NHẬN BẢO VỆ (hoặc bấm lại mục tiêu) để gửi lên Server."
+                : "Bấm XÁC NHẬN BẢO VỆ (hoặc bấm lại mục tiêu) để gửi lên Server.";
         }
         else if (!(player?.roleType == RoleType.WeaverOfFate && firstLoverTargetID != -1))
         {
@@ -1264,8 +1308,29 @@ public class RoleAbilityUI : MonoBehaviour
                 ? ActionValidationResult.Success()
                 : ActionValidationResult.Fail(ActionFailureReason.FactionForbidden, decisionError);
         }
-        bool allowSelfTarget = actor != null && actor.roleType == RoleType.Shaman && !selectingHunterTrap &&
-                               GetLocalShamanRole()?.IsGoodCharmSelected == true;
+        bool allowSelfTarget =
+            (actor != null && actor.roleType == RoleType.Shaman && !selectingHunterTrap &&
+             GetLocalShamanRole()?.IsGoodCharmSelected == true) ||
+            (actor != null && actor.roleType == RoleType.VillageGuardian && !selectingHunterTrap);
+
+        if (!selectingHunterTrap && actor != null && actor.roleType == RoleType.VillageGuardian && target != null)
+        {
+            if (AbilitySystem.Instance != null && AbilitySystem.Instance.IsConsecutiveNightTargetBlocked(actor, target))
+            {
+                return ActionValidationResult.Fail(ActionFailureReason.RepeatedTarget,
+                    "Không thể bảo vệ cùng một người trong hai đêm liên tiếp.");
+            }
+            int currentNight = NetworkRoleActionBridge.GetCurrentEffectiveNightCycle();
+            if (RoleManager.Instance?.playerRoles != null &&
+                RoleManager.Instance.playerRoles.TryGetValue(actor.playerID, out BaseRole assignedRole) &&
+                assignedRole is GuardianRole guardianRole &&
+                guardianRole.GetBlockedConsecutiveTargetId(currentNight) == target.playerID)
+            {
+                return ActionValidationResult.Fail(ActionFailureReason.RepeatedTarget,
+                    "Không thể bảo vệ cùng một người trong hai đêm liên tiếp.");
+            }
+        }
+
         return RoleManager.UsesConfiguredAbility(actor) && !selectingHunterTrap
             ? TargetValidator.Validate(actor, target, actor.roleDefinition)
             : TargetValidator.ValidateLegacy(actor, target, allowSelfTarget);
@@ -1395,6 +1460,13 @@ public class RoleAbilityUI : MonoBehaviour
                 OpenTargets();
                 return;
             }
+            if (player.roleType == RoleType.VillageGuardian && !selectingHunterTrap && selectedGuardianTargetID != targetID)
+            {
+                selectedGuardianTargetID = targetID;
+                RefreshTargets(player, true, string.Empty);
+                return;
+            }
+            selectedGuardianTargetID = -1;
             online.RequestAbility(player.roleType == RoleType.WeaverOfFate ? firstLoverTargetID : targetID,
                 player.roleType == RoleType.WeaverOfFate ? targetID : -1,
                 player.roleType == RoleType.Shaman, onlineGoodCharm, selectingHunterTrap);
@@ -1487,6 +1559,13 @@ public class RoleAbilityUI : MonoBehaviour
 
         bool wasDecisionStep = NightManager.IsMonsterPackMember(player) && !selectingHunterTrap &&
                                NightManager.Instance != null && NightManager.Instance.IsDogSpiritDecisionActive;
+        if (player.roleType == RoleType.VillageGuardian && !selectingHunterTrap && selectedGuardianTargetID != targetID)
+        {
+            selectedGuardianTargetID = targetID;
+            RefreshTargets(player, true, string.Empty);
+            return;
+        }
+        selectedGuardianTargetID = -1;
         bool success;
         string feedback;
         if (RoleManager.Instance != null)
@@ -1547,11 +1626,23 @@ public class RoleAbilityUI : MonoBehaviour
         if (resultFeedbackLabel != null) resultFeedbackLabel.text = result.Message;
     }
 
+    private void ConfirmGuardianTarget()
+    {
+        if (selectedGuardianTargetID < 0)
+        {
+            if (targetFeedbackLabel != null)
+                targetFeedbackLabel.text = "Hãy chọn một mục tiêu để bảo vệ trước khi xác nhận.";
+            return;
+        }
+        SelectTarget(selectedGuardianTargetID);
+    }
+
     private void CancelTargets()
     {
         targetFailureFeedback = null;
         selectingHunterTrap = false;
         firstLoverTargetID = -1;
+        selectedGuardianTargetID = -1;
         if (targetView != null) targetView.SetActive(false);
         if (resultView != null) resultView.SetActive(false);
         if (abilityView != null) abilityView.SetActive(true);

@@ -133,7 +133,7 @@ public class RoleManager : MonoBehaviour
         var actorValidation = AbilityValidator.ValidateLegacyActor(GameRoleManager.Instance, role);
         if (!actorValidation.IsValid) { feedback = actorValidation.Message; return false; }
         PlayerData target = PlayerManager.Instance?.GetplayerByID(targetID);
-        bool allowSelfTarget = role is ShamanRole shamanRole && shamanRole.IsGoodCharmSelected;
+        bool allowSelfTarget = (role is ShamanRole shamanRole && shamanRole.IsGoodCharmSelected) || role is GuardianRole;
         ActionValidationResult targetValidation = TargetValidator.ValidateLegacy(role.owner, target, allowSelfTarget);
         if (!targetValidation.IsValid)
         {
