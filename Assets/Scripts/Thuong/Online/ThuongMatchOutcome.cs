@@ -7,8 +7,9 @@ namespace Thuong.Online
     [Serializable]
     public sealed class ThuongOnlineWinSettings
     {
+        public const int MinimumPlayersForParity = 3;
         public bool eliminationWin = true;
-        public int minimumPlayersForParity = 3;
+        public int minimumPlayersForParity = MinimumPlayersForParity;
         public int specialWinVillageLimit = 2;
     }
 
@@ -19,7 +20,7 @@ namespace Thuong.Online
         FoxCharmed, WhiteHoundSurvived, KillerSurvived, NobodyAlive, Stalemate, TimeLimitDraw, NoOpponents, NeutralRule
     }
 
-    // Captured only on the authoritative server, and published only after GameOver.
+    // Immutable player snapshot consumed by the shared match outcome evaluator.
     internal readonly struct ThuongWinPlayer
     {
         public readonly int Id, CharacterIndex, LoverId;
@@ -94,7 +95,7 @@ namespace Thuong.Online
 
     internal static class ThuongMatchOutcome
     {
-        // This evaluator has no scene side effects. Legacy scenes never call it.
+        // This evaluator has no scene side effects and is shared by local and online matches.
         public static ThuongMatchResult Evaluate(IReadOnlyList<ThuongWinPlayer> players,
             ThuongOnlineWinSettings settings, int day, GamePhase phase, float progress, int maxDay, bool dayFinished)
         {
@@ -143,7 +144,7 @@ namespace Thuong.Online
                     return Finish(ThuongWinner.Villagers, ThuongWinReason.NoThreats, player => player.IsVillager);
                 if (wolves > 0 && wolves == alive.Length)
                     return Finish(ThuongWinner.Werewolves, ThuongWinReason.NoOpponents, player => player.IsWolf);
-                if (players.Count >= Math.Max(1, settings.minimumPlayersForParity) && wolves > 0 &&
+                if (players.Count >= Math.Max(ThuongOnlineWinSettings.MinimumPlayersForParity, settings.minimumPlayersForParity) && wolves > 0 &&
                     whiteHounds + killers == 0 && wolves >= alive.Length - wolves)
                     return Finish(ThuongWinner.Werewolves, ThuongWinReason.Parity, player => player.IsWolf);
             }

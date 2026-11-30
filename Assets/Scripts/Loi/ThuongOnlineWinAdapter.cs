@@ -320,7 +320,12 @@ public class ThuongOnlineWinAdapter : MonoBehaviour
                 p.loverID, p.isWhiteHoundAwakened, false
             ));
         }
-        var settings = new ThuongOnlineWinSettings { eliminationWin = true, minimumPlayersForParity = 1, specialWinVillageLimit = 1 };
+        var settings = new ThuongOnlineWinSettings
+        {
+            eliminationWin = true,
+            minimumPlayersForParity = ThuongOnlineWinSettings.MinimumPlayersForParity,
+            specialWinVillageLimit = 1
+        };
         var outcome = ThuongMatchOutcome.Evaluate(state, settings, day, phase, 0, 7, dayFinished);
         return outcome != null ? outcome.WinnerId : "Ongoing";
     }

@@ -1060,37 +1060,36 @@ public class NightManager : MonoBehaviour
     {
         targetId = -1;
         dogSpiritActor = null;
-        int distinctCandidateCount = 0;
+        bool foundEligibleDogSpirit = false;
+        var roster = PlayerManager.Instance?.players;
+        if (roster == null) return false;
 
-        foreach (var ballot in monsterVoteChoices)
+        foreach (var voter in roster)
         {
-            if (ballot.Value.Kind != VoteChoiceKind.Player) continue;
-            PlayerData voter = PlayerManager.Instance?.GetplayerByID(ballot.Key);
             if (!CanParticipateInDogSpiritDecision(voter, out _)) continue;
-            int votedTarget = ballot.Value.TargetPlayerId;
-            if (!tiedIds.Contains(votedTarget)) continue;
+            foundEligibleDogSpirit = true;
+            if (!monsterVoteChoices.TryGetValue(voter.playerID, out var ballot) ||
+                ballot.Kind != VoteChoiceKind.Player || !tiedIds.Contains(ballot.TargetPlayerId))
+            {
+                targetId = -1;
+                dogSpiritActor = null;
+                return false;
+            }
 
             if (targetId == -1)
             {
-                targetId = votedTarget;
+                targetId = ballot.TargetPlayerId;
                 dogSpiritActor = voter;
-                distinctCandidateCount = 1;
             }
-            else if (votedTarget != targetId)
+            else if (ballot.TargetPlayerId != targetId)
             {
-                distinctCandidateCount++;
-                break;
+                targetId = -1;
+                dogSpiritActor = null;
+                return false;
             }
         }
 
-        if (distinctCandidateCount == 1 && targetId >= 0)
-        {
-            return true;
-        }
-
-        targetId = -1;
-        dogSpiritActor = null;
-        return false;
+        return foundEligibleDogSpirit && targetId >= 0;
     }
 
     private int SelectDeterministicHighestTieCandidate(IReadOnlyList<int> tiedIds)

@@ -31,7 +31,7 @@ namespace Thuong.Online
                 string team = privateFaction == FactionType.Monster
                     ? "Thắng khi hết ngày quy định mà phe vẫn còn sống và nhiệm vụ chưa đủ 100%." +
                       (winSettings.eliminationWin ? " Hoặc loại hết những người ngoài phe." : "") +
-                      (winSettings.eliminationWin && lobby.Count >= Mathf.Max(3, winSettings.minimumPlayersForParity)
+                      (winSettings.eliminationWin && lobby.Count >= Mathf.Max(ThuongOnlineWinSettings.MinimumPlayersForParity, winSettings.minimumPlayersForParity)
                           ? " Hoặc đạt thế cân bằng quân số khi không còn phe tấn công đối địch." : "")
                     : privateFaction == FactionType.Villager
                         ? "Thắng khi tổng nhiệm vụ đạt 100%." + (winSettings.eliminationWin ? " Hoặc loại hết Ma Sói, Sát nhân và Bạch Khuyển thức tỉnh." : "")
@@ -99,7 +99,7 @@ namespace Thuong.Online
             if (game == null || game.gameObject.scene.name != ThuongOnlineBootstrap.SceneName) return;
             game.EnableHunterRevengeWindow = true;
             winSettings ??= new ThuongOnlineWinSettings();
-            winSettings.minimumPlayersForParity = Mathf.Max(3, winSettings.minimumPlayersForParity);
+            winSettings.minimumPlayersForParity = Mathf.Max(ThuongOnlineWinSettings.MinimumPlayersForParity, winSettings.minimumPlayersForParity);
             winSettings.specialWinVillageLimit = Mathf.Max(0, winSettings.specialWinVillageLimit);
             scopedWinManager = SceneComponent<WinConditionManager>();
             if (scopedWinManager != null)

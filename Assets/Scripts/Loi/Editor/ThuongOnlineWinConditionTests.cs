@@ -38,6 +38,8 @@ public static class ThuongOnlineWinConditionTests
             Test_Case8_AwakenedWhiteHound_2VillagersAlive_DogSpiritDead_GameMustContinue();
             Test_Case9_DogSpiritBitesWhiteHound_AwakenNotificationSent();
             Test_Case10_MainMenu_BlocksGameOverUI();
+            Test_Case11_LegacyDayLimitWithoutWolvesDoesNotAwardWerewolves();
+            Test_Case12_IntegratedParityUsesThreePlayerMinimum();
             Test_TC1_to_TC8_SerpentSpirit();
             Test_TC9_to_TC16_DogSpirit_WhiteHound();
             Test_TC1_to_TC11_DogSpirit_Bite_Notification();
@@ -561,6 +563,137 @@ public static class ThuongOnlineWinConditionTests
             var leftoverCanvas = GameObject.Find("GameOverDedicatedCanvas");
             if (leftoverCanvas != null) UnityEngine.Object.DestroyImmediate(leftoverCanvas);
             if (NetworkGameOverManager.Instance != null) NetworkGameOverManager.Instance.ResetUIState();
+        }
+    }
+
+    public static void Test_Case11_LegacyDayLimitWithoutWolvesDoesNotAwardWerewolves()
+    {
+        var oldPlayers = PlayerManager.Instance;
+        var oldGame = GameRoleManager.Instance;
+        var oldWin = WinConditionManager.Instance;
+        var oldTasks = TaskManager.Instance;
+        var oldRoles = RoleManager.Instance;
+        GameObject playersObject = null, gameObject = null, winObject = null;
+        PlayerManager players = null;
+        GameRoleManager game = null;
+        WinConditionManager win = null;
+        PlayerManager.Instance = null;
+        GameRoleManager.Instance = null;
+        WinConditionManager.Instance = null;
+        TaskManager.Instance = null;
+        RoleManager.Instance = null;
+
+        try
+        {
+            playersObject = new GameObject("TestPlayers_MaxDayNoWolves");
+            playersObject.hideFlags = HideFlags.HideAndDontSave;
+            players = playersObject.AddComponent<PlayerManager>();
+            players.players = new List<PlayerData>
+            {
+                new() { playerID = 0, roleType = RoleType.DogSpirit, faction = FactionType.Monster, isAlive = false },
+                new() { playerID = 1, roleType = RoleType.Villager, faction = FactionType.Villager, isAlive = true }
+            };
+
+            gameObject = new GameObject("TestGame_MaxDayNoWolves");
+            gameObject.hideFlags = HideFlags.HideAndDontSave;
+            game = gameObject.AddComponent<GameRoleManager>();
+            game.manualLogicPrototype = false;
+            game.currentState = GameState.Day;
+            game.currentPhase = GamePhase.DayResolution;
+            game.currentDay = 7;
+
+            winObject = new GameObject("TestWin_MaxDayNoWolves");
+            winObject.hideFlags = HideFlags.HideAndDontSave;
+            win = winObject.AddComponent<WinConditionManager>();
+
+            win.CheckWinCondition(true);
+            Assert(game.Winner == "Draw",
+                "Case 11: Luồng legacy hết ngày khi không còn Sói không trao chiến thắng cho Ma Sói",
+                $"(winner={game.Winner ?? "ongoing"})");
+        }
+        finally
+        {
+            if (PlayerManager.Instance == players) PlayerManager.Instance = null;
+            if (GameRoleManager.Instance == game) GameRoleManager.Instance = null;
+            if (WinConditionManager.Instance == win) WinConditionManager.Instance = null;
+            if (playersObject != null) UnityEngine.Object.DestroyImmediate(playersObject);
+            if (gameObject != null) UnityEngine.Object.DestroyImmediate(gameObject);
+            if (winObject != null) UnityEngine.Object.DestroyImmediate(winObject);
+            PlayerManager.Instance = oldPlayers;
+            GameRoleManager.Instance = oldGame;
+            WinConditionManager.Instance = oldWin;
+            TaskManager.Instance = oldTasks;
+            RoleManager.Instance = oldRoles;
+        }
+    }
+
+    public static void Test_Case12_IntegratedParityUsesThreePlayerMinimum()
+    {
+        var oldPlayers = PlayerManager.Instance;
+        var oldGame = GameRoleManager.Instance;
+        var oldWin = WinConditionManager.Instance;
+        var oldTasks = TaskManager.Instance;
+        var oldRoles = RoleManager.Instance;
+        GameObject playersObject = null, gameObject = null, winObject = null;
+        PlayerManager players = null;
+        GameRoleManager game = null;
+        WinConditionManager win = null;
+        PlayerManager.Instance = null;
+        GameRoleManager.Instance = null;
+        WinConditionManager.Instance = null;
+        TaskManager.Instance = null;
+        RoleManager.Instance = null;
+
+        try
+        {
+            playersObject = new GameObject("TestPlayers_ParityMinimum");
+            playersObject.hideFlags = HideFlags.HideAndDontSave;
+            players = playersObject.AddComponent<PlayerManager>();
+            players.players = new List<PlayerData>
+            {
+                new() { playerID = 0, roleType = RoleType.DogSpirit, faction = FactionType.Monster, isAlive = true },
+                new() { playerID = 1, roleType = RoleType.Villager, faction = FactionType.Villager, isAlive = true }
+            };
+
+            gameObject = new GameObject("TestGame_ParityMinimum");
+            gameObject.hideFlags = HideFlags.HideAndDontSave;
+            game = gameObject.AddComponent<GameRoleManager>();
+            game.manualLogicPrototype = true;
+            game.currentState = GameState.Night;
+            game.currentPhase = GamePhase.Night;
+            game.currentDay = 1;
+
+            winObject = new GameObject("TestWin_ParityMinimum");
+            winObject.hideFlags = HideFlags.HideAndDontSave;
+            win = winObject.AddComponent<WinConditionManager>();
+
+            win.CheckWinCondition(false);
+            bool twoPlayerRoomContinues = game.currentState != GameState.GameOver;
+
+            players.players.Add(new PlayerData
+            {
+                playerID = 2, roleType = RoleType.Villager, faction = FactionType.Villager, isAlive = false
+            });
+            win.CheckWinCondition(false);
+            bool threePlayerRoomReachesParity = game.Winner == "Werewolves";
+
+            Assert(twoPlayerRoomContinues && threePlayerRoomReachesParity,
+                "Case 12: Parity cần roster tối thiểu 3 người ở luồng integrated",
+                $"(twoPlayerContinues={twoPlayerRoomContinues}, winnerAtThree={game.Winner ?? "ongoing"})");
+        }
+        finally
+        {
+            if (PlayerManager.Instance == players) PlayerManager.Instance = null;
+            if (GameRoleManager.Instance == game) GameRoleManager.Instance = null;
+            if (WinConditionManager.Instance == win) WinConditionManager.Instance = null;
+            if (playersObject != null) UnityEngine.Object.DestroyImmediate(playersObject);
+            if (gameObject != null) UnityEngine.Object.DestroyImmediate(gameObject);
+            if (winObject != null) UnityEngine.Object.DestroyImmediate(winObject);
+            PlayerManager.Instance = oldPlayers;
+            GameRoleManager.Instance = oldGame;
+            WinConditionManager.Instance = oldWin;
+            TaskManager.Instance = oldTasks;
+            RoleManager.Instance = oldRoles;
         }
     }
 

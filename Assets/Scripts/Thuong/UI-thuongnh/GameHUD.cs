@@ -335,6 +335,7 @@ public class GameHUD : MonoBehaviour
             case "Killer": return "KẺ SÁT NHÂN CHIẾN THẮNG";
             case "Madman": return "KẺ ĐIÊN CHIẾN THẮNG";
             case "Fox Spirit": return "HỒ LY CHIẾN THẮNG";
+            case "Draw": return "VÁN ĐẤU HÒA";
             default: return "VÁN CHƠI KẾT THÚC";
         }
     }
