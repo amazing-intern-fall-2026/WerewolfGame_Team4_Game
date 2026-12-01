@@ -991,6 +991,7 @@ namespace Thuong.Online
                 NetworkShamanNotificationUI.Instance?.ResetForNewMatch();
             }
             OnDeadChatPhaseChanged(previous, current);
+            WerewolfBgmManager.Instance?.HandleConfirmedGamePhase(current);
         }
 
         /// <summary>
