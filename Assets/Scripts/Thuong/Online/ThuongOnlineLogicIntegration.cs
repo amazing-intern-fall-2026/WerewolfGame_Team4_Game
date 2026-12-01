@@ -161,6 +161,7 @@ namespace Thuong.Online
                 localEffects.Clear(); localAllowedTargets.Clear(); localVotedTarget = -1;
             }
             ResetEndgamePresentation(); ResetVotePresentation();
+            ResetMobileControlsState();
             BindNotebookToRound(epoch);
             ResetVillageView(); ResetJournal();
         }
@@ -201,6 +202,7 @@ namespace Thuong.Online
             }
             onlineOutcomeDirty = true;
             ResetVotePresentation(); ResetEndgamePresentation();
+            ResetMobileControlsState();
             ResetNotebook();
             status = message;
             BroadcastRoster(); BroadcastSnapshot();

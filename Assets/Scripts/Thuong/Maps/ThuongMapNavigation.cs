@@ -106,6 +106,27 @@ namespace Thuong.Maps
             if (slot < 0 || slot >= stationNodes.Length || stationNodes[slot].Length == 0) return false;
             var goals = new HashSet<int>(stationNodes[slot]);
             var target = map.stations.OrderBy(s => s.maskSlot).ElementAt(slot).position;
+            return TryFindPath(origin, goals, target, out path);
+        }
+
+        public bool TryPath(Vector2 origin, Vector2 destination, out List<Vector2> path, float goalRadius = 0.9f)
+        {
+            path = new List<Vector2>();
+            if (map == null || !ThuongMapCollision.IsFree(map, destination)) return false;
+            if (ThuongMapCollision.HasLine(map, origin, destination))
+            {
+                path.Add(origin);
+                path.Add(destination);
+                return true;
+            }
+            var goals = new HashSet<int>(Near(destination, Mathf.Max(spacing, goalRadius)));
+            if (goals.Count == 0) return false;
+            return TryFindPath(origin, goals, destination, out path);
+        }
+
+        private bool TryFindPath(Vector2 origin, HashSet<int> goals, Vector2 target, out List<Vector2> path)
+        {
+            path = new List<Vector2>();
             var costs = Enumerable.Repeat(float.PositiveInfinity, free.Length).ToArray();
             var parent = Enumerable.Repeat(-1, free.Length).ToArray();
             var queue = new SortedSet<(float priority, int node)>();

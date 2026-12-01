@@ -10,6 +10,9 @@ public class RoleAbilityUI : MonoBehaviour
 
     private Canvas abilityCanvas;
     private GraphicRaycaster abilityRaycaster;
+    private static RoleAbilityUI activeInstance;
+    public static bool IsAnyWindowOpen => activeInstance != null && activeInstance.window != null && activeInstance.window.activeSelf;
+
     private TMP_FontAsset font;
     private GameObject window;
     private GameObject abilityView;
@@ -76,6 +79,7 @@ public class RoleAbilityUI : MonoBehaviour
 
     public void Initialize(TMP_FontAsset hudFont, int playerID)
     {
+        activeInstance = this;
         if (initialized) return;
         localPlayerID = playerID;
         font = hudFont;
@@ -90,6 +94,7 @@ public class RoleAbilityUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (activeInstance == this) activeInstance = null;
         if (observedAbilitySystem != null) observedAbilitySystem.AbilityResolved -= HandleAbilityResolved;
         if (observedMonsterSession != null) observedMonsterSession.MonsterVoteUpdated -= HandleMonsterVoteUpdated;
         if (observedMonsterNight != null) observedMonsterNight.MonsterVoteStateChanged -= HandleMonsterVoteUpdated;

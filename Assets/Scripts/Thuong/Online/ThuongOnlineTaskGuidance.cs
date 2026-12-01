@@ -54,7 +54,7 @@ namespace Thuong.Online
             shade.GetComponent<Image>().color = new Color(0, 0, 0, .78f); taskMapPanel = shade.gameObject;
             var card = LobbyPanel("Task map", shade, new Vector2(.13f, .08f), new Vector2(.94f, .92f));
             taskGuideTitle = LobbyText("Map title", card, "", new Vector2(.04f, .91f), new Vector2(.80f, .98f), 26);
-            LobbyButton("Close task map", card, "ĐÓNG / TAB", new Vector2(.82f, .91f), new Vector2(.97f, .98f),
+            LobbyButton("Close task map", card, "ĐÓNG", new Vector2(.82f, .91f), new Vector2(.97f, .98f),
                 () => { if (worldCamera != null) worldCamera.overview = false; });
             LobbyText("Map instructions", card, "Chọn nhiệm vụ để dẫn đường · Ô xanh là bạn · Mỗi loại đóng góp một lần/ngày",
                 new Vector2(.03f, .025f), new Vector2(.97f, .075f), 17, TextAlignmentOptions.Center);
@@ -94,8 +94,10 @@ namespace Thuong.Online
                 RebuildTaskMap();
             }
             if (guideMap == null) return;
+            string mapActionHint = IsMobileTouchPreferred ? "Bản đồ" : "Tab";
+            string interactHint = IsMobileTouchPreferred ? "Chạm nút" : "E";
             if (taskBoardDay != visibleDay)
-            { taskPrompt.text = "Đang nhận nhiệm vụ hôm nay…"; taskGuideHint.text = "Tab · Bản đồ nhiệm vụ"; return; }
+            { taskPrompt.text = "Đang nhận nhiệm vụ hôm nay…"; taskGuideHint.text = $"{mapActionHint} · Bản đồ nhiệm vụ"; return; }
             if (!CanContributeLocally(selectedGuideStation)) SelectSuggestedTask(position);
             if (selectedGuideStation >= 0 && Time.unscaledTime >= nextGuidePathAt)
             {
@@ -117,11 +119,11 @@ namespace Thuong.Online
                 else if (!ThuongMapCollision.HasLine(guideMap, position, stations[nearby].transform.position)) taskPrompt.text = $"{title} · Địa hình đang chắn trạm";
                 else if (!StationHasRoom(nearby)) taskPrompt.text = $"{title} · Trạm đang đủ người ({taskOccupancy[nearby]}/{taskCapacity[nearby]})";
                 else if (entry != null && visibleRemaining < entry.rules.minimumDayRemaining) taskPrompt.text = $"{title} · Không đủ thời gian bắt đầu";
-                else taskPrompt.text = $"E · {title}   |   {taskOccupancy[nearby]}/{taskCapacity[nearby]} đang làm";
+                else taskPrompt.text = $"{interactHint} · {title}   |   {taskOccupancy[nearby]}/{taskCapacity[nearby]} đang làm";
             }
             else taskPrompt.text = selectedGuideStation < 0 ? "Bạn đã hoàn thành phần việc hôm nay" : "Tiến tới trạm nhiệm vụ được đánh dấu";
-            taskGuideHint.text = selectedGuideStation < 0 ? "Tab · Xem tiến độ của nhóm" :
-                $"Tab · Dẫn đường tới {stations[selectedGuideStation].task.taskName} · {ZoneName(position)}" + (guideRouteFound ? "" : " · Chưa tìm được đường");
+            taskGuideHint.text = selectedGuideStation < 0 ? $"{mapActionHint} · Xem tiến độ của nhóm" :
+                $"{mapActionHint} · Dẫn đường tới {stations[selectedGuideStation].task.taskName} · {ZoneName(position)}" + (guideRouteFound ? "" : " · Chưa tìm được đường");
             taskGuideTitle.text = $"{SelectedMap.displayName}  ·  {ZoneName(position)}";
             taskMapGraphic.Map = guideMap; taskMapGraphic.Player = position;
             taskMapGraphic.Route.Clear(); taskMapGraphic.Route.AddRange(guidePath); taskMapGraphic.SetVerticesDirty();

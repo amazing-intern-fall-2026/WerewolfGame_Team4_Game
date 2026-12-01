@@ -55,7 +55,7 @@ namespace Thuong.Online
             if (minimapPanel == null) return;
 
             minimapPanel.gameObject.SetActive(true);
-            minimapMapButton.interactable = visibleState == GameState.Day;
+            minimapMapButton.interactable = visibleState == GameState.Day || visibleState == GameState.Night;
             if (minimapDefinition != SelectedMap) BindMinimapMap(SelectedMap);
             RefreshMinimapPlayers();
             RefreshMinimapTasks();
@@ -106,7 +106,11 @@ namespace Thuong.Online
             minimapMapButton.transition = Selectable.Transition.None;
             minimapMapButton.onClick.AddListener(() =>
             {
-                if (worldCamera != null && visibleState == GameState.Day) worldCamera.overview = true;
+                if (worldCamera != null && (visibleState == GameState.Day || visibleState == GameState.Night))
+                {
+                    CancelTapToMove();
+                    worldCamera.overview = !worldCamera.overview;
+                }
             });
 
             var mapImageObject = new GameObject("Map image", typeof(RectTransform), typeof(Image), typeof(AspectRatioFitter));
