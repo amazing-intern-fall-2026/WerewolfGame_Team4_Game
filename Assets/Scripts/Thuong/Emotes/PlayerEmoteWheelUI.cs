@@ -39,6 +39,7 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
     private Vector2 lastMousePosition;
     private CursorLockMode previousCursorLock;
     private bool previousCursorVisible;
+    private bool openedByTouch;
 
     public static void Ensure(ThuongOnlineSession player)
     {
@@ -72,6 +73,23 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
         instance.bubbles.Clear();
     }
 
+    public static void ToggleFor(ThuongOnlineSession player)
+    {
+        if (player == null) return;
+        Ensure(player);
+        if (instance == null || !player.IsEmoteSessionActive) return;
+        if (IsOpenFor(player))
+        {
+            instance.CloseWheel(false);
+            return;
+        }
+        if (player.CanExpressEmote && player.EmoteCooldownRemaining <= 0 && !IsTyping() && !HasMinigame())
+        {
+            instance.openedByTouch = true;
+            instance.OpenWheel();
+        }
+    }
+
     private void Awake()
     {
         instance = this;
@@ -95,6 +113,9 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
         shade.offsetMin = shade.offsetMax = Vector2.zero;
         var background = shade.gameObject.AddComponent<Image>();
         background.color = new Color(0.025f, .045f, .065f, .65f);
+        var bgButton = shade.gameObject.AddComponent<Button>();
+        bgButton.transition = Selectable.Transition.None;
+        bgButton.onClick.AddListener(() => CloseWheel(false));
         wheelRoot = shade.gameObject;
         wheel = Rect("Emote wheel", shade, new Vector2(0, 12), new Vector2(440, 440));
         ring = wheel.gameObject.AddComponent<PlayerEmoteGraphic>();
@@ -102,9 +123,19 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
         ring.raycastTarget = false;
         for (int id = 1; id <= PlayerEmoteCatalog.Count; id++)
         {
+            int capturedId = id;
             Vector2 direction = PlayerEmoteCatalog.Direction(id);
             Vector2 center = direction * 138;
-            faces[id - 1] = Face("Emote " + id, wheel, center + new Vector2(0, 12), 57, id);
+            faces[id - 1] = Face("Emote " + id, wheel, center + new Vector2(0, 12), 62, id);
+            faces[id - 1].raycastTarget = true;
+            var faceBtn = faces[id - 1].gameObject.AddComponent<Button>();
+            faceBtn.transition = Selectable.Transition.ColorTint;
+            faceBtn.targetGraphic = faces[id - 1];
+            faceBtn.onClick.AddListener(() =>
+            {
+                SetSelection(capturedId);
+                CloseWheel(true);
+            });
             var label = Label("Label " + id, wheel, PlayerEmoteCatalog.Label(id), center + new Vector2(0, -33), new Vector2(110, 26), 15);
             label.color = new Color32(236, 234, 219, 255);
         }
@@ -112,7 +143,7 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
         selectedLabel = Label("Selection", wheel, "Chọn cảm xúc", new Vector2(0, -27), new Vector2(132, 30), 15);
         Label("Title", shade, "BIỂU CẢM", new Vector2(0, 286), new Vector2(400, 38), 27).characterSpacing = 4;
         controls = Label("Controls", shade, "", new Vector2(0, -255), new Vector2(720, 30), 18);
-        Label("Cancel hint", shade, "Rê chuột / phím hướng để chọn  ·  Esc hoặc trở về tâm để hủy",
+        Label("Cancel hint", shade, "Chạm biểu cảm để gửi  ·  Chạm vùng trống để đóng",
             new Vector2(0, -286), new Vector2(820, 28), 15).color = new Color32(180, 190, 190, 255);
         wheelRoot.SetActive(false);
     }
@@ -128,7 +159,17 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
         bool canUse = session.CanExpressEmote;
 
         Keyboard keyboard = Keyboard.current;
-        if (keyboard == null) { CloseWheel(false); return; }
+        if (keyboard == null)
+        {
+            if (IsOpen && openedByTouch)
+            {
+                if (!canUse || !Application.isFocused || IsTyping() || HasMinigame() ||
+                    session.EmotePhase != openedPhase || session.EmoteEpoch != openedEpoch)
+                    CloseWheel(false);
+            }
+            else CloseWheel(false);
+            return;
+        }
         var key = keyboard[session.EmoteKey];
         if (IsOpen)
         {
@@ -139,12 +180,16 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
                 return;
             }
             UpdateSelection(keyboard);
-            if (key.wasReleasedThisFrame) CloseWheel(true);
-            else if (!key.isPressed) CloseWheel(false);
+            if (!openedByTouch)
+            {
+                if (key.wasReleasedThisFrame) CloseWheel(true);
+                else if (!key.isPressed) CloseWheel(false);
+            }
         }
         else if (canUse && Application.isFocused && key.wasPressedThisFrame &&
                  session.EmoteCooldownRemaining <= 0 && !IsTyping() && !HasMinigame())
         {
+            openedByTouch = false;
             OpenWheel();
         }
     }
@@ -173,7 +218,9 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
         lastMousePosition = Mouse.current != null ? Mouse.current.position.ReadValue() : Vector2.zero;
         wheelRoot.SetActive(true);
         wheelRoot.transform.SetAsLastSibling();
-        controls.text = $"Giữ [{(session != null ? session.EmoteKey : Key.T)}] để chọn · Thả phím để gửi";
+        controls.text = openedByTouch
+            ? "Chạm vào biểu cảm để gửi ngay"
+            : $"Giữ [{(session != null ? session.EmoteKey : Key.T)}] để chọn · Thả phím để gửi";
         SetSelection(0);
     }
 
@@ -216,6 +263,7 @@ public sealed class PlayerEmoteWheelUI : MonoBehaviour
     {
         if (wheelRoot == null || !wheelRoot.activeSelf) return;
         int chosen = selection;
+        openedByTouch = false;
         wheelRoot.SetActive(false);
         Cursor.lockState = previousCursorLock;
         Cursor.visible = previousCursorVisible;

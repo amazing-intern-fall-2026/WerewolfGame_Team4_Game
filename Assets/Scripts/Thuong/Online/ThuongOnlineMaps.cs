@@ -31,7 +31,8 @@ namespace Thuong.Online
         private Image bloodMoonIcon;
         private Sprite bloodMoonSprite;
         private Texture2D bloodMoonTexture;
-        public ThuongMapDefinition SelectedMap => mapRuntime != null ? mapRuntime.Definition : null;
+        private ThuongMapDefinition testOverrideMap;
+        public ThuongMapDefinition SelectedMap => testOverrideMap != null ? testOverrideMap : (mapRuntime != null ? mapRuntime.Definition : null);
         public GameEventType SelectedMapEvent => selectedMapEvent;
         public bool MapReady => localMapReady;
         public GameEventType VisibleEvent => publicEvent;

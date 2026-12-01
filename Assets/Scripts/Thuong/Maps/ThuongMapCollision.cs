@@ -52,6 +52,43 @@ namespace Thuong.Maps
         public static bool HasLine(ThuongMapDefinition map, Vector2 from, Vector2 to, Rect? barrier = null)
             => (Move(map, from, to - from, barrier) - to).sqrMagnitude < .0001f;
 
+        public static bool TryFindNearestWalkablePoint(ThuongMapDefinition map, Vector2 desired, Rect? barrier,
+            out Vector2 resolved, float maxRadius = 1.5f)
+        {
+            resolved = desired;
+            if (map == null || !float.IsFinite(desired.x) || !float.IsFinite(desired.y))
+                return false;
+
+            Vector2 clamped = new Vector2(
+                Mathf.Clamp(desired.x, map.boundsMin.x + HalfSize.x + Skin, map.boundsMax.x - HalfSize.x - Skin),
+                Mathf.Clamp(desired.y - Offset.y, map.boundsMin.y + HalfSize.y + Skin, map.boundsMax.y - HalfSize.y - Skin) + Offset.y);
+            clamped.y = Mathf.Clamp(desired.y, map.boundsMin.y - Offset.y + HalfSize.y + Skin, map.boundsMax.y - Offset.y - HalfSize.y - Skin);
+
+            if (IsFree(map, clamped, barrier))
+            {
+                resolved = clamped;
+                return true;
+            }
+
+            const float radialStep = 0.2f;
+            const int angularSteps = 16;
+            for (float r = radialStep; r <= maxRadius; r += radialStep)
+            {
+                for (int i = 0; i < angularSteps; i++)
+                {
+                    float angle = i * (Mathf.PI * 2f / angularSteps);
+                    Vector2 candidate = clamped + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * r;
+                    if (IsFree(map, candidate, barrier))
+                    {
+                        resolved = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         private static Rect Expand(Rect r) => Rect.MinMaxRect(r.xMin - HalfSize.x, r.yMin - HalfSize.y,
             r.xMax + HalfSize.x, r.yMax + HalfSize.y);
 

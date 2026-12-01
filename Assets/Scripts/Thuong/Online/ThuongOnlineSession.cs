@@ -188,29 +188,54 @@ namespace Thuong.Online
                 }
             }
 
+            if (matchStarted && visibleState != GameState.GameOver)
+            {
+                ProcessTapToMoveInput();
+            }
+            else
+            {
+                UpdateTapMarkerVisual();
+            }
+
             if (matchStarted && visibleState != GameState.GameOver && Time.unscaledTime >= nextInputTime)
             {
                 nextInputTime = Time.unscaledTime + InputInterval;
                 SendMovementInput(ReadMovementInput());
             }
 
-            if (NetworkChatUI.Instance?.IsInputFocused != true)
+            if (NetworkChatUI.Instance?.IsInputFocused != true && !IsTaskInfoOpen && !RoleAbilityUI.IsAnyWindowOpen)
                 ProcessContextInteractionInput();
         }
 
         private Vector2 ReadMovementInput()
         {
-            bool movablePhase = visibleState == GameState.Day ||
-                roomRules.mode == ThuongMatchMode.RealtimeProximity && visibleState == GameState.Night && visiblePhase == GamePhase.Night;
-            if (Keyboard.current == null || !movablePhase || !LocalPlayerAlive || IsPlayingTask || NotebookIsOpen || TutorialIsOpen || VillagePanelOpen || InteractionMenuOpen || !localMapReady ||
-                PlayerEmoteWheelUI.IsOpenFor(this) || NetworkChatUI.Instance?.IsInputFocused == true) return Vector2.zero;
+            bool movablePhase = IsMovablePhaseLocally;
+            if (!movablePhase || !LocalPlayerAlive || IsPlayingTask || NotebookIsOpen || TutorialIsOpen ||
+                VillagePanelOpen || InteractionMenuOpen || IsTaskInfoOpen || RoleAbilityUI.IsAnyWindowOpen ||
+                !localMapReady || PlayerEmoteWheelUI.IsOpenFor(this) ||
+                NetworkChatUI.Instance?.IsInputFocused == true)
+            {
+                return Vector2.zero;
+            }
+
             float x = 0f;
             float y = 0f;
-            if (Keyboard.current.aKey.isPressed || Keyboard.current.leftArrowKey.isPressed) x -= 1f;
-            if (Keyboard.current.dKey.isPressed || Keyboard.current.rightArrowKey.isPressed) x += 1f;
-            if (Keyboard.current.sKey.isPressed || Keyboard.current.downArrowKey.isPressed) y -= 1f;
-            if (Keyboard.current.wKey.isPressed || Keyboard.current.upArrowKey.isPressed) y += 1f;
-            return Vector2.ClampMagnitude(new Vector2(x, y), 1f);
+            if (Keyboard.current != null)
+            {
+                if (Keyboard.current.aKey.isPressed || Keyboard.current.leftArrowKey.isPressed) x -= 1f;
+                if (Keyboard.current.dKey.isPressed || Keyboard.current.rightArrowKey.isPressed) x += 1f;
+                if (Keyboard.current.sKey.isPressed || Keyboard.current.downArrowKey.isPressed) y -= 1f;
+                if (Keyboard.current.wKey.isPressed || Keyboard.current.upArrowKey.isPressed) y += 1f;
+            }
+
+            Vector2 keyboardInput = Vector2.ClampMagnitude(new Vector2(x, y), 1f);
+            if (keyboardInput != Vector2.zero)
+            {
+                CancelTapToMove();
+                return keyboardInput;
+            }
+
+            return ComputeTapMoveInput();
         }
 
         private void SendMovementInput(Vector2 input)
@@ -1603,6 +1628,7 @@ namespace Thuong.Online
             else ResetNotebook();
             ResetVillageView(); ResetJournal();
             ResetCorpseState();
+            ResetMobileControlsState();
             CloseTutorial();
             ClearMapPresentation();
             ResetMinigames();
@@ -1802,6 +1828,7 @@ namespace Thuong.Online
         {
             DisposeVillage();
             DisposeCommunications();
+            DisposeMobileControls();
             ResetEmotes();
             PlayerEmoteWheelUI.DisposeFor(this);
             leavingScene = true;

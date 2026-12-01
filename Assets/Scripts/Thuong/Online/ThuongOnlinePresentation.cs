@@ -339,10 +339,13 @@ namespace Thuong.Online
             // Close a task modal before any phase or personal-result UI becomes visible.
             if (LocalMinigameInvalid) CloseLocalMinigame();
             SetGameplayHudVisible(matchStarted && !leavingScene);
+            RefreshMobileHudLayout(hud);
             RefreshMinimap();
             RefreshEndgamePresentation();
             if (!matchStarted)
             {
+                RefreshMobileTaskList(hud);
+                RefreshMobileInteractUi(hud);
                 RefreshSpectatorHud(hud);
                 RefreshNotebookHud();
                 return;
@@ -351,6 +354,8 @@ namespace Thuong.Online
             EnsureMatchButtons(hud);
             RefreshNotebookHud();
             RefreshRealtimePrompt(hud);
+            RefreshMobileTaskList(hud);
+            RefreshMobileInteractUi(hud);
             if (hud.progressSlider != null) { hud.progressSlider.maxValue = 100; hud.progressSlider.value = visibleProgress; }
             if (hud.dailyProgressSlider != null) { hud.dailyProgressSlider.maxValue = 100; hud.dailyProgressSlider.value = visibleDailyProgress; }
             if (hud.progressText != null) hud.progressText.text = $"{visibleProgress:0}%";
@@ -437,9 +442,21 @@ namespace Thuong.Online
             if (matchHintState.HasValue && matchHintState.Value.Equals(state)) return;
             matchHintState = state;
             TMP_Text instructions = hud.transform.Find("TaskPanel/Instructions")?.GetComponent<TMP_Text>();
-            if (instructions != null) instructions.text = ActiveMatchMode == ThuongMatchMode.RealtimeProximity
-                ? $"WASD / MŨI TÊN  Di chuyển\nE ban ngày  Nhiệm vụ / báo xác ở gần\nE ban đêm  Dùng kỹ năng ở gần\nGiữ E  Chọn tương tác\nGiữ [{EmoteKey}]  Chọn biểu cảm\n\nBáo xác mở cuộc họp."
-                : $"WASD / MŨI TÊN  Di chuyển\nE  Thực hiện nhiệm vụ\nTAB  Bản đồ / dẫn đường\nGiữ [{EmoteKey}]  Chọn biểu cảm\nROLE / KỸ NĂNG  Xem vai trò\n\nMỗi loại nhiệm vụ góp một lần/ngày.";
+            if (instructions != null)
+            {
+                if (IsMobileTouchPreferred)
+                {
+                    instructions.text = ActiveMatchMode == ThuongMatchMode.RealtimeProximity
+                        ? "Chạm mặt đất để di chuyển\nChạm nhiệm vụ để xem thông tin\nTới gần vật thể và chạm nút Tương tác"
+                        : "Chạm mặt đất để di chuyển\nChạm nhiệm vụ để xem chi tiết\nChạm nút Tương tác ở trạm · Bản đồ";
+                }
+                else
+                {
+                    instructions.text = ActiveMatchMode == ThuongMatchMode.RealtimeProximity
+                        ? $"WASD / Chạm đất  Di chuyển\nE / Nút chạm  Nhiệm vụ, báo xác & kỹ năng\nBẢN ĐỒ / BIỂU CẢM hỗ trợ chạm & phím [{EmoteKey}]"
+                        : $"WASD / Chạm đất  Di chuyển\nChạm nhiệm vụ để xem chi tiết\nE / Nút chạm  Làm nhiệm vụ · TAB / BẢN ĐỒ";
+                }
+            }
             TMP_Text footer = hud.transform.Find("Footer")?.GetComponent<TMP_Text>();
             if (footer != null)
             {
@@ -515,8 +532,10 @@ namespace Thuong.Online
             }
             realtimePrompt.rectTransform.anchorMin = new Vector2(.22f, .205f);
             realtimePrompt.rectTransform.anchorMax = new Vector2(.74f, .255f);
+            string keyHint = IsMobileTouchPreferred ? "CHẠM" : "E";
+            string multiHint = IsMobileTouchPreferred ? "CHỌN NÚT Ở GÓC PHẢI" : "GIỮ E ĐỂ CHỌN";
             if (hasSelectedInteraction)
-            { realtimePrompt.text = $"ĐÃ CHỌN · {selectedInteraction.Label} · NHẤN E ĐỂ THỰC HIỆN"; return; }
+            { realtimePrompt.text = $"ĐÃ CHỌN · {selectedInteraction.Label} · {(IsMobileTouchPreferred ? "CHẠM NÚT ĐỂ THỰC HIỆN" : "NHẤN E ĐỂ THỰC HIỆN")}"; return; }
             if (!avatars.TryGetValue(localPlayerId, out ThuongOnlineAvatar localAvatar))
             { realtimePrompt.text = string.Empty; return; }
 
@@ -532,14 +551,14 @@ namespace Thuong.Online
                     {
                         int nearbyTask = NearestAvailableTask(localAvatar.Root.transform.position, out float nearbyTaskDistance);
                         bool taskInRange = nearbyTask >= 0 && nearbyTaskDistance <= stations[nearbyTask].interactionRadius + .25f;
-                        realtimePrompt.text = "E · BÁO XÁC" + (taskInRange ? " · GIỮ E ĐỂ CHỌN NHIỆM VỤ" : string.Empty);
+                        realtimePrompt.text = $"{keyHint} · BÁO XÁC" + (taskInRange ? $" · {multiHint} NHIỆM VỤ" : string.Empty);
                         return;
                     }
                 }
                 int stationId = NearestAvailableTask(localAvatar.Root.transform.position, out float taskDistance);
                 if (stationId >= 0 && taskDistance <= stations[stationId].interactionRadius + .25f)
-                    realtimePrompt.text = "E · NHIỆM VỤ · " + stations[stationId].task.taskName;
-                else realtimePrompt.text = "BAN NGÀY · Đi đến trạm nhiệm vụ";
+                    realtimePrompt.text = $"{keyHint} · NHIỆM VỤ · " + stations[stationId].task.taskName;
+                else realtimePrompt.text = IsMobileTouchPreferred ? "BAN NGÀY · Chạm đất để đi tới trạm nhiệm vụ" : "BAN NGÀY · Đi đến trạm nhiệm vụ";
                 return;
             }
             if (visibleState == GameState.Night)
@@ -550,7 +569,7 @@ namespace Thuong.Online
                     SelectedMap != null && Thuong.Maps.ThuongMapCollision.HasLine(SelectedMap, localAvatar.Root.transform.position, item.Position));
                 bool canMonsterInteract = CanUseLocalRealtimeMonsterAbility() || CanUseLocalRealtimeWhiteHoundAbility();
                 if (!canMonsterInteract && privateRole is not (RoleType.VillageGuardian or RoleType.Seer))
-                { realtimePrompt.text = corpseNearby ? "E · BÁO XÁC" : "BAN ĐÊM · Vai trò này không có kỹ năng E trong mode này"; return; }
+                { realtimePrompt.text = corpseNearby ? $"{keyHint} · BÁO XÁC" : "BAN ĐÊM · Vai trò này không có kỹ năng tương tác trong mode này"; return; }
                 int targetId = NearestAlivePlayer(localAvatar.Root.transform.position, out _);
                 if (targetId >= 0)
                 {
@@ -561,9 +580,9 @@ namespace Thuong.Online
                         RoleType.Seer => "SOI",
                         _ => "TẤN CÔNG"
                     };
-                    realtimePrompt.text = $"E · {action} · {target.Name}" + (corpseNearby ? " · GIỮ E ĐỂ CHỌN BÁO XÁC" : string.Empty);
+                    realtimePrompt.text = $"{keyHint} · {action} · {target.Name}" + (corpseNearby ? $" · {multiHint} BÁO XÁC" : string.Empty);
                 }
-                else realtimePrompt.text = corpseNearby ? "E · BÁO XÁC" : "BAN ĐÊM · Tiến gần một người chơi, không xuyên tường";
+                else realtimePrompt.text = corpseNearby ? $"{keyHint} · BÁO XÁC" : "BAN ĐÊM · Tiến gần một người chơi, không xuyên tường";
                 return;
             }
             realtimePrompt.text = string.Empty;
