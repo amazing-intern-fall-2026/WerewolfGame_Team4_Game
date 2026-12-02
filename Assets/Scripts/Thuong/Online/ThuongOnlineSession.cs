@@ -1115,27 +1115,6 @@ namespace Thuong.Online
             ApplyLocalPrivateData();
         }
 
-        private void RequestNearestTask()
-        {
-            if (IsPlayingTask || localPlayerId < 0 || !LocalPlayerAlive || visibleState != GameState.Day ||
-                !avatars.TryGetValue(localPlayerId, out ThuongOnlineAvatar avatar)) return;
-            int best = -1;
-            float bestDistance = float.MaxValue;
-            for (int i = 0; i < stations.Length && i < 16; i++)
-            {
-                ushort bit = (ushort)(1 << i);
-                if ((activeTaskMask & bit) == 0 || (completedTaskMask & bit) != 0 || (personalTaskMask & bit) != 0) continue;
-                float distance = Vector2.Distance(avatar.Root.transform.position, stations[i].transform.position);
-                if (distance < bestDistance) { best = i; bestDistance = distance; }
-            }
-            if (best < 0 || bestDistance > stations[best].interactionRadius + 0.25f)
-            {
-                status = "Không có nhiệm vụ khả dụng ở gần.";
-                return;
-            }
-            RequestTaskMinigame(best);
-        }
-
         private void SendAction(ThuongOnlineAction action, int argument, int secondArgument = -1)
         {
             if (!connected || !rolesAssigned) return;

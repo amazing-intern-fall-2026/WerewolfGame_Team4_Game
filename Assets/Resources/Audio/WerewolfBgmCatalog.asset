@@ -14,4 +14,4 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::WerewolfBgmCatalog
   menuAndLobbyClip: {fileID: 8300000, guid: 2feb179aa40411a4cab7a4ab8216d101, type: 3}
   nightClip: {fileID: 8300000, guid: 917155e5b0a77e34faaab28c2d70b251, type: 3}
-  dayClip: {fileID: 8300000, guid: b6891bf38a3df44b29d9271a7acfea03, type: 3}
+  dayClip: {fileID: 8300000, guid: 5fbd2ff8356c4f4db25cd2ae2c60e0dd, type: 3}

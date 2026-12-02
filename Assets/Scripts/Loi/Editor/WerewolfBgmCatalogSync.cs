@@ -3,8 +3,7 @@ using UnityEditor;
 using UnityEngine;
 
 /// <summary>
-/// Tự động tạo và đồng bộ Assets/Resources/Audio/WerewolfBgmCatalog.asset
-/// trỏ tới đúng 3 file nhạc nền sẵn có trong Assets/Audio để đảm bảo hoạt động cả Editor lẫn bản build.
+/// Tự động đồng bộ menu, đêm và ngày vào catalog nhạc nền cho Editor và bản build.
 /// </summary>
 [InitializeOnLoad]
 public static class WerewolfBgmCatalogSync
@@ -32,7 +31,7 @@ public static class WerewolfBgmCatalogSync
         }
         else
         {
-            Debug.LogWarning("[WerewolfBgmCatalogSync] Không tìm thấy đủ cả 3 file BGM trong Assets/Audio.");
+            Debug.LogWarning("[WerewolfBgmCatalogSync] Không tìm thấy đủ các clip nhạc nền được cấu hình trong catalog.");
         }
     }
 

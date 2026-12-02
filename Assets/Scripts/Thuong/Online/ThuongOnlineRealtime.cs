@@ -13,7 +13,7 @@ namespace Thuong.Online
         private const float RealtimeInteractionRange = 1.5f;
         private const float InteractionHoldSeconds = .3f;
 
-        private enum LocalInteractionKind : byte { ReportCorpse, CompleteTask, UseAbility }
+        private enum LocalInteractionKind : byte { ReportCorpse, UseAbility }
 
         private readonly struct LocalInteractionOption
         {
@@ -102,7 +102,6 @@ namespace Thuong.Online
 
             if (roomRules.mode != ThuongMatchMode.RealtimeProximity)
             {
-                if (keyboard.eKey.wasPressedThisFrame) RequestNearestTask();
                 return;
             }
 
@@ -180,15 +179,9 @@ namespace Thuong.Online
                     Thuong.Maps.ThuongMapCollision.HasLine(SelectedMap, position, corpse.Position))
                     options.Add(new LocalInteractionOption(LocalInteractionKind.ReportCorpse, corpse.Id, "Báo xác"));
 
-            if (visibleState == GameState.Day)
-            {
-                int stationId = NearestAvailableTask(position, out float distance);
-                if (stationId >= 0 && distance <= stations[stationId].interactionRadius + .25f)
-                    options.Add(new LocalInteractionOption(LocalInteractionKind.CompleteTask, stationId,
-                        "Nhiệm vụ: " + stations[stationId].task.taskName));
-            }
-            else if ((CanUseLocalRealtimeMonsterAbility() || CanUseLocalRealtimeWhiteHoundAbility()) && (privateFlags & (4 | 64)) == 0 ||
-                     (privateRole is RoleType.VillageGuardian or RoleType.Seer) && (privateFlags & (4 | 64)) == 0)
+            if (visibleState == GameState.Night &&
+                (((CanUseLocalRealtimeMonsterAbility() || CanUseLocalRealtimeWhiteHoundAbility()) && (privateFlags & (4 | 64)) == 0) ||
+                 ((privateRole is RoleType.VillageGuardian or RoleType.Seer) && (privateFlags & (4 | 64)) == 0)))
             {
                 int targetId = NearestAlivePlayer(position, out _);
                 if (targetId >= 0)
@@ -223,9 +216,6 @@ namespace Thuong.Online
             {
                 case LocalInteractionKind.ReportCorpse:
                     SendAction(ThuongOnlineAction.ReportCorpse, option.Id);
-                    break;
-                case LocalInteractionKind.CompleteTask:
-                    if (option.Id >= 0 && option.Id < stations.Length) RequestTaskMinigame(option.Id);
                     break;
                 case LocalInteractionKind.UseAbility:
                     SendAction(ThuongOnlineAction.RealtimeAbility, option.Id);

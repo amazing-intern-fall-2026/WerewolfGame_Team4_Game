@@ -634,7 +634,7 @@ namespace Thuong.Online
 
             string inst = entry != null && !string.IsNullOrWhiteSpace(entry.instructions)
                 ? entry.instructions
-                : "Chạm mặt đất để di chuyển tới trạm, sau đó chạm nút Tương tác (hoặc nhấn E) để làm nhiệm vụ.";
+                : "Chạm mặt đất để di chuyển tới trạm, sau đó chạm nút LÀM ở góc phải để bắt đầu nhiệm vụ.";
             taskInfoInstructions.text = $"<b>Hướng dẫn:</b> {inst}";
 
             bool active = (activeTaskMask & (1 << slot)) != 0;
@@ -865,8 +865,6 @@ namespace Thuong.Online
                     {
                         LocalInteractionKind.ReportCorpse => iconCorpse,
                         LocalInteractionKind.UseAbility => iconAbility,
-                        LocalInteractionKind.CompleteTask when option.Id >= 0 && option.Id < stations.Length && stations[option.Id]?.task != null =>
-                            ResolveTaskSprite(stations[option.Id].task, minigameCatalog?.Find(stations[option.Id].task)),
                         _ => iconInteract
                     };
                     Color32 color = option.Kind switch
@@ -880,16 +878,20 @@ namespace Thuong.Online
                         () => ExecuteLocalInteraction(captured)));
                 }
             }
-            else if (visibleState == GameState.Day)
+            if (visibleState == GameState.Day)
             {
                 int slot = FindNearbyTask(position, true);
-                if (slot >= 0 && stations[slot]?.task != null && ThuongMapCollision.HasLine(SelectedMap, position, stations[slot].transform.position, VillageBarrier))
+                if (slot >= 0 && stations[slot]?.task != null && StationHasRoom(slot) &&
+                    ThuongMapCollision.HasLine(SelectedMap, position, stations[slot].transform.position, VillageBarrier))
                 {
                     int capturedSlot = slot;
                     TaskData task = stations[slot].task;
                     ThuongMinigameEntry entry = minigameCatalog != null ? minigameCatalog.Find(task) : null;
-                    results.Add(new TouchInteractAction($"task_{slot}", "LÀM: " + task.taskName, ResolveTaskSprite(task, entry),
-                        new Color32(39, 108, 88, 248), () => RequestTaskMinigame(capturedSlot)));
+                    if (entry == null || visibleRemaining >= entry.rules.minimumDayRemaining)
+                    {
+                        results.Add(new TouchInteractAction($"task_{slot}", "LÀM: " + task.taskName, ResolveTaskSprite(task, entry),
+                            new Color32(39, 108, 88, 248), () => RequestTaskMinigame(capturedSlot)));
+                    }
                 }
             }
 

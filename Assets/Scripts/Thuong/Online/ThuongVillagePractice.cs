@@ -19,7 +19,7 @@ namespace Thuong.Online
             rules.Reset(now - 15);
             if (Stage >= 2) rules.TrySabotage(2, 1, now, true, true, ThuongSabotageKind.Blackout, 0, true, out _);
             if (Stage == 3) rules.GrantTaskReward(0, 1, out _);
-            Feedback = "Dùng WASD, phím mũi tên hoặc các nút để di chuyển. Nhấn E để thao tác.";
+            Feedback = "Dùng WASD, phím mũi tên hoặc các nút để di chuyển. Nhấn nút thao tác hiện trên màn hình.";
         }
 
         public void Move(Vector2 delta)
@@ -57,7 +57,7 @@ namespace Thuong.Online
                 default:
                     accepted = rules.TryUseItem(0, ThuongItemKind.Lantern, now, Vector2.Distance(Position, Repair) <= 2, out reason);
                     if (accepted) { Succeeded = true; reason = "Đã tiêu thụ đèn lồng và bật sáng 20 giây! Túi có hai ô; còi gọi họp từ xa, bùa chặn một đòn."; }
-                    else reason = "Tới gần khu mất điện màu đỏ rồi nhấn DÙNG ĐÈN hoặc E.";
+                    else reason = "Tới gần khu mất điện màu đỏ rồi nhấn DÙNG ĐÈN.";
                     break;
             }
             Feedback = reason;

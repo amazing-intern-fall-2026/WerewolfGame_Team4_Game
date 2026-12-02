@@ -55,7 +55,7 @@ namespace Thuong.Online
             practiceFeedback = LobbyText("Practice feedback", card, "", new Vector2(.60f, .37f), new Vector2(.96f, .59f), 19);
             practiceFeedback.richText = false; practiceFeedback.textWrappingMode = TextWrappingModes.Normal;
             practiceFeedback.enableAutoSizing = true; practiceFeedback.fontSizeMin = 14;
-            practiceInteract = LobbyButton("Practice interact", card, "E · TƯƠNG TÁC", new Vector2(.60f, .27f), new Vector2(.96f, .36f), PracticeInteract);
+            practiceInteract = LobbyButton("Practice interact", card, "TƯƠNG TÁC", new Vector2(.60f, .27f), new Vector2(.96f, .36f), PracticeInteract);
             practiceNext = LobbyButton("Practice next", card, "BÀI TIẾP THEO", new Vector2(.60f, .16f), new Vector2(.96f, .25f), NextPracticeStage);
             Vector2[] directions = { Vector2.left, Vector2.up, Vector2.down, Vector2.right };
             string[] labels = { "←", "↑", "↓", "→" };
@@ -101,7 +101,7 @@ namespace Thuong.Online
                 movement.x = (keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed ? 1 : 0);
                 movement.y = (keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed ? 1 : 0) - (keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed ? 1 : 0);
                 villagePractice.Move(Vector2.ClampMagnitude(movement, 1) * (3 * Time.unscaledDeltaTime));
-                if (keyboard.eKey.wasPressedThisFrame) PracticeInteract();
+                if (keyboard.eKey.wasPressedThisFrame && villagePractice.Stage != 1) PracticeInteract();
             }
             villagePractice.Tick(Time.unscaledTimeAsDouble); RefreshVillagePractice();
         }
@@ -111,16 +111,22 @@ namespace Thuong.Online
             int stage = villagePractice.Stage;
             string[] lessons =
             {
-                "CHUÔNG LÀNG\nĐi tới ô vàng rồi nhấn E hoặc TƯƠNG TÁC để gọi họp.",
-                "NHIỆM VỤ ĐÔI\nĐi tới bảng A và nhấn E. Bạn mô phỏng dùng bảng B; hãy đứng yên ba giây.",
-                "SỬA PHÁ HOẠI\nĐi tới điểm đỏ rồi nhấn E. Đứng yên ba giây để khắc phục mất điện.",
-                "VẬT PHẨM\nTới gần khu mất điện màu đỏ, nhấn E hoặc DÙNG ĐÈN để dùng đèn lồng trong túi."
+                "CHUÔNG LÀNG\nĐi tới ô vàng rồi nhấn GỌI HỌP.",
+                "NHIỆM VỤ ĐÔI\nĐi tới bảng A rồi nhấn LÀM NHIỆM VỤ. Bạn đồng hành mô phỏng dùng bảng B; hãy đứng yên ba giây.",
+                "SỬA PHÁ HOẠI\nĐi tới điểm đỏ rồi nhấn SỬA PHÁ HOẠI. Đứng yên ba giây để khắc phục mất điện.",
+                "VẬT PHẨM\nTới gần khu mất điện màu đỏ rồi nhấn DÙNG ĐÈN để dùng đèn lồng trong túi."
             };
             practiceTitle.text = $"THỰC HÀNH LÀNG · BÀI {stage + 1}/4";
             practiceLesson.text = lessons[stage];
             practiceFeedback.text = villagePractice.Feedback + (villagePractice.Progress(Time.unscaledTimeAsDouble) > 0 ? $"\nTiến độ: {villagePractice.Progress(Time.unscaledTimeAsDouble):P0}" : "");
             practiceInteract.interactable = !villagePractice.Succeeded;
-            practiceInteract.GetComponentInChildren<TMP_Text>().text = stage == 3 ? "E · DÙNG ĐÈN" : "E · TƯƠNG TÁC";
+            practiceInteract.GetComponentInChildren<TMP_Text>().text = stage switch
+            {
+                0 => "GỌI HỌP",
+                1 => "LÀM NHIỆM VỤ",
+                2 => "SỬA PHÁ HOẠI",
+                _ => "DÙNG ĐÈN"
+            };
             practiceNext.interactable = villagePractice.Succeeded;
             practiceNext.GetComponentInChildren<TMP_Text>().text = stage == 3 ? "HOÀN THÀNH" : "BÀI TIẾP THEO";
             Vector2 center = (villagePractice.Position + Vector2.one * 5) / 10;

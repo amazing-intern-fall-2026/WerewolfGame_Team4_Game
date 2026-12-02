@@ -231,7 +231,7 @@ public class GameHUD : MonoBehaviour
         SetLabel(top.Find("Title"), "MA SÓI  /  NHIỆM VỤ CỦA DÂN LÀNG", 22, "#EAF7F5");
         SetLabel(sidebar.Find("Section"), "NHIỆM VỤ HÔM NAY", 20, "#EBCB83");
         SetLabel(sidebar.Find("Instructions"),
-            "WASD / MŨI TÊN  Di chuyển\nE  Tương tác tại điểm sáng\nR  Chơi lại\n\nHoàn thành nhiệm vụ để lấp đầy\nthanh tiến độ chung và chiến thắng.",
+            "WASD / MŨI TÊN / NHẤP MẶT ĐẤT  Di chuyển\nĐến gần trạm rồi nhấn nút LÀM\nR  Chơi lại\n\nHoàn thành nhiệm vụ để lấp đầy\nthanh tiến độ chung và chiến thắng.",
             18, "#AFC5C9");
         SetLabel(transform.Find("Footer"),
             "THƯƠNG  /  BẢN CHƠI THỬ     |     HOÀN THÀNH 100% TIẾN ĐỘ TRƯỚC NGÀY 7",
@@ -314,7 +314,7 @@ public class GameHUD : MonoBehaviour
         switch (state)
         {
             case GameState.RoleReveal: return "ROLE ĐÃ ĐƯỢC PHÂN  /  Đọc thẻ vai trò hoặc nhấn OK để bắt đầu.";
-            case GameState.Day: return "BAN NGÀY  /  Tìm điểm sáng, đến gần và nhấn E để hoàn thành nhiệm vụ.";
+            case GameState.Day: return "BAN NGÀY  /  Tìm điểm sáng và đến gần trạm nhiệm vụ.";
             case GameState.Night: return "BAN ĐÊM  /  Mở ROLE / KỸ NĂNG để chọn mục tiêu nếu bạn có kỹ năng.";
             case GameState.Discussion: return "THẢO LUẬN  /  Chuẩn bị chọn người để bỏ phiếu.";
             case GameState.Voting: return "BỎ PHIẾU  /  Chọn một Player còn sống trên bảng họp.";

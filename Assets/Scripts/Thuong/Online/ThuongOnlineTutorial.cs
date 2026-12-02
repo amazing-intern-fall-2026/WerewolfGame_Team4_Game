@@ -104,11 +104,11 @@ namespace Thuong.Online
         private string[] TutorialLessons()
         {
             string modeLesson = ActiveMatchMode == ThuongMatchMode.RealtimeProximity
-                ? "MODE TƯƠNG TÁC GẦN\nBan đêm, Khuyển tinh, Bảo vệ và Tiên tri dùng E khi mục tiêu ở gần và không bị tường chắn. Kỹ năng có hiệu lực ngay sau khi host xác nhận. Ban ngày, E mở nhiệm vụ gần; nếu có xác trong tầm, E sẽ ưu tiên báo xác và mở họp."
-                : "MODE CỔ ĐIỂN\nBan đêm, mở thẻ ROLE / KỸ NĂNG để chọn hành động. Kỹ năng được host xác nhận và xử lý theo luật cuối đêm. Ban ngày, dùng E tại trạm nhiệm vụ.";
+                ? "MODE TƯƠNG TÁC GẦN\nBan đêm, Khuyển tinh, Bảo vệ và Tiên tri dùng E khi mục tiêu ở gần và không bị tường chắn. Kỹ năng có hiệu lực ngay sau khi host xác nhận. Ban ngày, đến gần trạm rồi nhấn nút LÀM; dùng E để báo xác ở gần."
+                : "MODE CỔ ĐIỂN\nBan đêm, mở thẻ ROLE / KỸ NĂNG để chọn hành động. Kỹ năng được host xác nhận và xử lý theo luật cuối đêm. Ban ngày, đến gần trạm rồi nhấn nút LÀM để bắt đầu nhiệm vụ.";
             return new[]
             {
-                "ĐIỀU KHIỂN\nWASD hoặc phím mũi tên để đi. Nhấn nhanh E để dùng tương tác hiện trên HUD. Nếu có nhiều lựa chọn, giữ E rồi dùng phím hướng để chọn; thả ra chỉ lưu lựa chọn, nhấn nhanh E lần nữa để thực hiện. Mở Bản đồ để xem lối đi và nhiệm vụ.",
+                "ĐIỀU KHIỂN\nDùng WASD, phím mũi tên hoặc nhấp/chạm vào mặt đất để di chuyển. Khi đứng gần trạm nhiệm vụ, nhấn nút LÀM hiện ở góc phải màn hình. E dùng cho báo xác và một số kỹ năng theo mode. Mở Bản đồ để xem lối đi và nhiệm vụ.",
                 "NGÀY, ĐÊM VÀ NHIỆM VỤ\nBan ngày, đi làm nhiệm vụ và quan sát người chơi. Đến đêm, các vai trò có kỹ năng hành động theo mode của phòng. Đồng hồ trên HUD cho biết thời gian còn lại của phase.",
                 "THẢO LUẬN VÀ BỎ PHIẾU\nKhi họp bắt đầu, trao đổi điều bạn tự quan sát được rồi bỏ phiếu. Bạn có thể chọn một người hoặc KHÔNG LOẠI AI. Nếu phiếu cao nhất hòa, không ai bị loại.",
                 modeLesson,

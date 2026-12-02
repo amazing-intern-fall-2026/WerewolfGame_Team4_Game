@@ -95,7 +95,6 @@ namespace Thuong.Online
             }
             if (guideMap == null) return;
             string mapActionHint = IsMobileTouchPreferred ? "Bản đồ" : "Tab";
-            string interactHint = IsMobileTouchPreferred ? "Chạm nút" : "E";
             if (taskBoardDay != visibleDay)
             { taskPrompt.text = "Đang nhận nhiệm vụ hôm nay…"; taskGuideHint.text = $"{mapActionHint} · Bản đồ nhiệm vụ"; return; }
             if (!CanContributeLocally(selectedGuideStation)) SelectSuggestedTask(position);
@@ -114,12 +113,7 @@ namespace Thuong.Online
             if (nearby >= 0)
             {
                 string title = stations[nearby].task.taskName;
-                var entry = minigameCatalog?.Find(stations[nearby].task);
-                if (!CanContributeLocally(nearby)) taskPrompt.text = $"✓ {title} · Bạn đã xong / nhóm đã đủ";
-                else if (!ThuongMapCollision.HasLine(guideMap, position, stations[nearby].transform.position)) taskPrompt.text = $"{title} · Địa hình đang chắn trạm";
-                else if (!StationHasRoom(nearby)) taskPrompt.text = $"{title} · Trạm đang đủ người ({taskOccupancy[nearby]}/{taskCapacity[nearby]})";
-                else if (entry != null && visibleRemaining < entry.rules.minimumDayRemaining) taskPrompt.text = $"{title} · Không đủ thời gian bắt đầu";
-                else taskPrompt.text = $"{interactHint} · {title}   |   {taskOccupancy[nearby]}/{taskCapacity[nearby]} đang làm";
+                taskPrompt.text = title;
             }
             else taskPrompt.text = selectedGuideStation < 0 ? "Bạn đã hoàn thành phần việc hôm nay" : "Tiến tới trạm nhiệm vụ được đánh dấu";
             taskGuideHint.text = selectedGuideStation < 0 ? $"{mapActionHint} · Xem tiến độ của nhóm" :

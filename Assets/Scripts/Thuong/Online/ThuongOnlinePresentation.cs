@@ -447,14 +447,14 @@ namespace Thuong.Online
                 if (IsMobileTouchPreferred)
                 {
                     instructions.text = ActiveMatchMode == ThuongMatchMode.RealtimeProximity
-                        ? "Chạm mặt đất để di chuyển\nChạm nhiệm vụ để xem thông tin\nTới gần vật thể và chạm nút Tương tác"
-                        : "Chạm mặt đất để di chuyển\nChạm nhiệm vụ để xem chi tiết\nChạm nút Tương tác ở trạm · Bản đồ";
+                        ? "Chạm mặt đất để di chuyển\nTới gần nhiệm vụ rồi chạm nút LÀM\nE dùng cho báo xác và kỹ năng"
+                        : "Chạm mặt đất để di chuyển\nChạm nhiệm vụ để xem chi tiết\nTới gần trạm rồi chạm nút LÀM · Bản đồ";
                 }
                 else
                 {
                     instructions.text = ActiveMatchMode == ThuongMatchMode.RealtimeProximity
-                        ? $"WASD / Chạm đất  Di chuyển\nE / Nút chạm  Nhiệm vụ, báo xác & kỹ năng\nBẢN ĐỒ / BIỂU CẢM hỗ trợ chạm & phím [{EmoteKey}]"
-                        : $"WASD / Chạm đất  Di chuyển\nChạm nhiệm vụ để xem chi tiết\nE / Nút chạm  Làm nhiệm vụ · TAB / BẢN ĐỒ";
+                        ? $"WASD / Chạm đất  Di chuyển\nNhiệm vụ: tới gần rồi nhấn nút LÀM\nE: báo xác và kỹ năng\nBẢN ĐỒ / BIỂU CẢM hỗ trợ chạm & phím [{EmoteKey}]"
+                        : $"WASD / Chạm đất  Di chuyển\nChạm nhiệm vụ để xem chi tiết\nTới gần trạm rồi nhấn nút LÀM · TAB / BẢN ĐỒ";
                 }
             }
             TMP_Text footer = hud.transform.Find("Footer")?.GetComponent<TMP_Text>();
@@ -549,15 +549,13 @@ namespace Thuong.Online
                                 localAvatar.Root.transform.position, item.Position));
                     if (corpse != null)
                     {
-                        int nearbyTask = NearestAvailableTask(localAvatar.Root.transform.position, out float nearbyTaskDistance);
-                        bool taskInRange = nearbyTask >= 0 && nearbyTaskDistance <= stations[nearbyTask].interactionRadius + .25f;
-                        realtimePrompt.text = $"{keyHint} · BÁO XÁC" + (taskInRange ? $" · {multiHint} NHIỆM VỤ" : string.Empty);
+                        realtimePrompt.text = $"{keyHint} · BÁO XÁC";
                         return;
                     }
                 }
                 int stationId = NearestAvailableTask(localAvatar.Root.transform.position, out float taskDistance);
                 if (stationId >= 0 && taskDistance <= stations[stationId].interactionRadius + .25f)
-                    realtimePrompt.text = $"{keyHint} · NHIỆM VỤ · " + stations[stationId].task.taskName;
+                    realtimePrompt.text = stations[stationId].task.taskName;
                 else realtimePrompt.text = IsMobileTouchPreferred ? "BAN NGÀY · Chạm đất để đi tới trạm nhiệm vụ" : "BAN NGÀY · Đi đến trạm nhiệm vụ";
                 return;
             }
