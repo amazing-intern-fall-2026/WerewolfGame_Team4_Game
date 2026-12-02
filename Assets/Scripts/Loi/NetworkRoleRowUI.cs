@@ -49,9 +49,16 @@ public class NetworkRoleRowUI : MonoBehaviour
         if (!roleConfig.IsServer)
             return;
 
+        int before = roleConfig.GetRoleAmount(roleType);
         roleConfig.AddRole(roleType);
+        int after = roleConfig.GetRoleAmount(roleType);
 
         RefreshAmount();
+
+        if (after != before)
+        {
+            WerewolfBgmManager.EnsureInstance().PlayRoleConfigStepSfx();
+        }
     }
 
     private void RemoveRole()
@@ -62,9 +69,16 @@ public class NetworkRoleRowUI : MonoBehaviour
         if (!roleConfig.IsServer)
             return;
 
+        int before = roleConfig.GetRoleAmount(roleType);
         roleConfig.RemoveRole(roleType);
+        int after = roleConfig.GetRoleAmount(roleType);
 
         RefreshAmount();
+
+        if (after != before)
+        {
+            WerewolfBgmManager.EnsureInstance().PlayRoleConfigStepSfx();
+        }
     }
 
     public void RefreshAmount()

@@ -312,6 +312,10 @@ public class NetworkPlayerVote : NetworkBehaviour
             votedVoters.Add(voterId);
             currentChoices[voterId] = targetId;
             OnLocalVoteConfirmed?.Invoke(voterId, targetId);
+            if (Thuong.Online.ThuongOnlineSession.Active == null)
+            {
+                WerewolfBgmManager.EnsureInstance().PlayVoteConfirmedSfx();
+            }
         }
     }
 
