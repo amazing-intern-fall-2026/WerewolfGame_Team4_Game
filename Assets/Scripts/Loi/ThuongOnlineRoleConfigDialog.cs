@@ -382,7 +382,13 @@ public class ThuongOnlineRoleConfigDialog : MonoBehaviour
 
     private void ChangeRoleAmount(RoleType role, int delta)
     {
-        if (!isHostMode) return;
+        if (!isHostMode || delta == 0) return;
+
+        var adapter = ThuongOnlineRoleConfigAdapter.Instance;
+        if (adapter != null && (!adapter.CanEdit || !adapter.IsRoleSupported(role)))
+        {
+            return;
+        }
 
         int current = draftRoleAmounts.TryGetValue(role, out int val) ? val : 0;
         int next = current + delta;
@@ -398,9 +404,12 @@ public class ThuongOnlineRoleConfigDialog : MonoBehaviour
             return;
         }
 
+        if (next == current) return;
+
         draftRoleAmounts[role] = next;
         RefreshRoleRow(role);
         RefreshSummaryAndValidation();
+        WerewolfBgmManager.EnsureInstance().PlayRoleConfigStepSfx();
     }
 
     private int GetTotalDraftRoles()
@@ -535,17 +544,29 @@ public class ThuongOnlineRoleConfigDialog : MonoBehaviour
     private void OnDefaultClicked()
     {
         if (!isHostMode) return;
+        var adapter = ThuongOnlineRoleConfigAdapter.Instance;
+        if (adapter != null && !adapter.CanEdit) return;
 
         var defaultDict = ThuongOnlineRoleConfigAdapter.DefaultRolesForRoom(currentPlayerCount,
             Thuong.Online.ThuongOnlineSession.Active?.RoomRules ?? new Thuong.Online.ThuongRoomRules());
-        draftRoleAmounts.Clear();
+        bool changed = false;
         foreach (RoleType role in RoleCatalog.AllConcreteRoles)
         {
-            draftRoleAmounts[role] = defaultDict.TryGetValue(role, out int amount) ? amount : 0;
+            int nextAmount = defaultDict.TryGetValue(role, out int amount) ? amount : 0;
+            int prevAmount = draftRoleAmounts.TryGetValue(role, out int existing) ? existing : 0;
+            if (nextAmount != prevAmount)
+            {
+                changed = true;
+            }
+            draftRoleAmounts[role] = nextAmount;
         }
 
         RefreshAllRows();
         RefreshSummaryAndValidation();
+        if (changed)
+        {
+            WerewolfBgmManager.EnsureInstance().PlayRoleConfigStepSfx();
+        }
     }
 
     private void OnSaveClicked()
@@ -574,6 +595,7 @@ public class ThuongOnlineRoleConfigDialog : MonoBehaviour
         }
 
         onSaveCallback?.Invoke(new Dictionary<RoleType, int>(draftRoleAmounts));
+        WerewolfBgmManager.EnsureInstance().PlayRoleConfigConfirmSfx();
         HideDialog();
     }
 

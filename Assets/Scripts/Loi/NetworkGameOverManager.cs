@@ -48,6 +48,7 @@ public class NetworkGameOverManager : MonoBehaviour
     public string currentWinner { get; private set; } = string.Empty;
 
     private bool uiShown;
+    private bool hasPlayedGameOverSfx;
     private GameObject gameOverPanel;
     private GameObject dedicatedCanvasGO;
     private NetworkPhaseSync cachedPhaseSync;
@@ -81,6 +82,7 @@ public class NetworkGameOverManager : MonoBehaviour
     {
         isGameOver = false;
         uiShown = false;
+        hasPlayedGameOverSfx = false;
         isRestarting = false;
         currentWinner = string.Empty;
         gameOverWaitTimer = 0f;
@@ -1029,11 +1031,165 @@ public class NetworkGameOverManager : MonoBehaviour
 
         Debug.Log($"GAME OVER MANAGER | ShowGameOverUI. Winner: {winner} -> {FormatWinner(winner)}");
 
+        TryPlayLocalOutcomeSfx(winner);
+
         // Mở chuột để người chơi có thể click nút ngay lập tức
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
 
         BuildGameOverUIDirect(winner);
+    }
+
+    private void TryPlayLocalOutcomeSfx(string winner)
+    {
+        if (hasPlayedGameOverSfx)
+        {
+            return;
+        }
+
+        if (Thuong.Online.ThuongOnlineSession.Active != null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(winner) ||
+            string.Equals(winner, "Host Disconnected", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        hasPlayedGameOverSfx = true;
+
+        RoleType localRole = RoleType.Villager;
+        bool hasRole = false;
+        bool isWhiteHoundAwakened = false;
+        bool isLoverWinner = false;
+
+        if (NetworkRoleSync.LocalInstance != null && NetworkRoleSync.LocalInstance.HasAssignedRole)
+        {
+            localRole = NetworkRoleSync.LocalInstance.LocalRole;
+            isWhiteHoundAwakened = NetworkRoleSync.LocalInstance.IsWhiteHoundAwakened;
+            hasRole = true;
+        }
+
+        if (NetworkManager.Singleton != null)
+        {
+            int localId = (int)NetworkManager.Singleton.LocalClientId;
+            PlayerData localPlayer = PlayerManager.Instance?.GetplayerByID(localId);
+            if (localPlayer != null)
+            {
+                if (!hasRole)
+                {
+                    localRole = localPlayer.roleType;
+                    hasRole = true;
+                }
+                isWhiteHoundAwakened |= localPlayer.isWhiteHoundAwakened || localPlayer.faction == FactionType.Monster;
+                isLoverWinner = localPlayer.isAlive && localPlayer.loverID >= 0;
+            }
+        }
+
+        if (!hasRole)
+        {
+            return;
+        }
+
+        SfxCue cue = ResolveLocalOutcomeCue(winner, localRole, isWhiteHoundAwakened, isLoverWinner);
+        if (cue != SfxCue.None)
+        {
+            WerewolfBgmManager.EnsureInstance().PlaySfx(cue);
+        }
+    }
+
+    public static SfxCue ResolveLocalOutcomeCue(
+        string winner,
+        RoleType localRole,
+        bool isWhiteHoundAwakened,
+        bool isLoverWinner = false)
+    {
+        if (string.IsNullOrWhiteSpace(winner))
+        {
+            return SfxCue.None;
+        }
+
+        if (string.Equals(winner, "Draw", StringComparison.OrdinalIgnoreCase))
+        {
+            return SfxCue.None;
+        }
+
+        if (string.Equals(winner, "Lovers", StringComparison.OrdinalIgnoreCase))
+        {
+            return isLoverWinner ? SfxCue.MatchWin : SfxCue.MatchLoss;
+        }
+
+        if (string.Equals(winner, "White Wolf", StringComparison.OrdinalIgnoreCase))
+        {
+            bool isWhiteHound = localRole == RoleType.WhiteHound || localRole == RoleType.WhiteWolf;
+            return isWhiteHound && isWhiteHoundAwakened ? SfxCue.MatchWin : SfxCue.MatchLoss;
+        }
+
+        if (string.Equals(winner, "Killer", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(winner, "ThirdParty", StringComparison.OrdinalIgnoreCase))
+        {
+            return (localRole == RoleType.Killer ||
+                    localRole == RoleType.SerialKiller ||
+                    localRole == RoleType.DeathHerald)
+                ? SfxCue.MatchWin
+                : SfxCue.MatchLoss;
+        }
+
+        if (string.Equals(winner, "Madman", StringComparison.OrdinalIgnoreCase))
+        {
+            return (localRole == RoleType.Madman || localRole == RoleType.Jester)
+                ? SfxCue.MatchWin
+                : SfxCue.MatchLoss;
+        }
+
+        if (string.Equals(winner, "Fox Spirit", StringComparison.OrdinalIgnoreCase))
+        {
+            return (localRole == RoleType.FoxSpirit || localRole == RoleType.Piper)
+                ? SfxCue.MatchWin
+                : SfxCue.MatchLoss;
+        }
+
+        if (string.Equals(winner, "Werewolves", StringComparison.OrdinalIgnoreCase))
+        {
+            if (localRole == RoleType.WhiteHound || localRole == RoleType.WhiteWolf)
+            {
+                return isWhiteHoundAwakened ? SfxCue.MatchWin : SfxCue.MatchLoss;
+            }
+
+            bool isMonster = localRole == RoleType.DogSpirit ||
+                             localRole == RoleType.RedNosedHound ||
+                             localRole == RoleType.WolfCub ||
+                             localRole == RoleType.WolfBoss ||
+                             localRole == RoleType.SerpentSpirit ||
+                             localRole == RoleType.Ogre;
+            return isMonster ? SfxCue.MatchWin : SfxCue.MatchLoss;
+        }
+
+        if (string.Equals(winner, "Villagers", StringComparison.OrdinalIgnoreCase))
+        {
+            if (localRole == RoleType.WhiteHound || localRole == RoleType.WhiteWolf)
+            {
+                return !isWhiteHoundAwakened ? SfxCue.MatchWin : SfxCue.MatchLoss;
+            }
+
+            bool isVillagerSide = localRole == RoleType.Villager ||
+                                  localRole == RoleType.Mayor ||
+                                  localRole == RoleType.Seer ||
+                                  localRole == RoleType.VillageGuardian ||
+                                  localRole == RoleType.Hunter ||
+                                  localRole == RoleType.Shaman ||
+                                  localRole == RoleType.WeaverOfFate ||
+                                  localRole == RoleType.Idiot ||
+                                  localRole == RoleType.Cursed ||
+                                  localRole == RoleType.Brat ||
+                                  localRole == RoleType.TuongMaster ||
+                                  localRole == RoleType.Magistrate;
+            return isVillagerSide ? SfxCue.MatchWin : SfxCue.MatchLoss;
+        }
+
+        return SfxCue.None;
     }
 
     private void BuildGameOverUIDirect(string winner)

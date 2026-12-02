@@ -969,10 +969,12 @@ namespace Thuong.Online
             }
             ThuongOnlineShamanAdapter.EnsureInstalled();
             RegisterDeadChatMessages();
+            RegisterAudioHooks();
         }
 
         partial void UnregisterShamanMessages()
         {
+            UnregisterAudioHooks();
             if (network != null && network.CustomMessagingManager != null && NetworkShamanNotificationUI.Instance != null)
             {
                 NetworkShamanNotificationUI.Instance.UnregisterFromMessagingManager(network.CustomMessagingManager);
@@ -992,6 +994,7 @@ namespace Thuong.Online
             }
             OnDeadChatPhaseChanged(previous, current);
             WerewolfBgmManager.Instance?.HandleConfirmedGamePhase(current);
+            HandleOnlinePhaseAudioChanged(previous, current);
         }
 
         /// <summary>
