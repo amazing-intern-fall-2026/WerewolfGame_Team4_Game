@@ -14,6 +14,9 @@ public class ThuongOnlineVoteNetworkAdapter : MonoBehaviour
     private readonly Dictionary<Image, Color> imageColors = new();
     private readonly Dictionary<Button, ColorBlock> buttonColors = new();
     private bool votingLocked;
+    private bool highlightApplied;
+    private int lastSelectedVote = int.MinValue;
+    private float nextVoteScanAt;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -42,6 +45,7 @@ public class ThuongOnlineVoteNetworkAdapter : MonoBehaviour
     {
         RestoreColors();
         imageColors.Clear(); buttonColors.Clear(); votingLocked = false;
+        highlightApplied = false; lastSelectedVote = int.MinValue; nextVoteScanAt = 0f;
     }
 
     public void LockVotingAndClearHighlight()
@@ -54,10 +58,18 @@ public class ThuongOnlineVoteNetworkAdapter : MonoBehaviour
     {
         var session = ThuongOnlineSession.Active;
         if (session == null || !session.MatchStarted || session.VisibleState != GameState.Voting)
-        { votingLocked = false; RestoreColors(); return; }
+        {
+            votingLocked = false;
+            if (highlightApplied) RestoreColors();
+            return;
+        }
         if (votingLocked) return;
 
         int selected = session.LocalConfirmedVoteTarget;
+        if (selected == lastSelectedVote && Time.unscaledTime < nextVoteScanAt) return;
+        lastSelectedVote = selected;
+        nextVoteScanAt = Time.unscaledTime + 0.25f;
+        highlightApplied = true;
         foreach (var vote in FindObjectsByType<VoteButton>(FindObjectsSortMode.None))
         {
             var button = vote.GetComponent<Button>();
@@ -79,6 +91,8 @@ public class ThuongOnlineVoteNetworkAdapter : MonoBehaviour
 
     private void RestoreColors()
     {
+        highlightApplied = false;
+        lastSelectedVote = int.MinValue;
         foreach (var entry in imageColors)
             if (entry.Key != null) entry.Key.color = entry.Value;
         foreach (var entry in buttonColors)

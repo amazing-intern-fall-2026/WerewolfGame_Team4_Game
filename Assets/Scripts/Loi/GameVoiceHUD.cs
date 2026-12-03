@@ -194,9 +194,9 @@ public class GameVoiceHUD : MonoBehaviour
         {
             micToggle.Toggle();
         }
-        if (NetworkVoiceManager.Instance != null)
+        else if (NetworkVoiceManager.Instance != null)
         {
-            NetworkVoiceManager.Instance.SetMicrophoneMuted(!IsMicrophoneOn);
+            NetworkVoiceManager.Instance.ToggleMicrophone();
         }
     }
 
@@ -206,9 +206,9 @@ public class GameVoiceHUD : MonoBehaviour
         {
             speakerToggle.Toggle();
         }
-        if (NetworkVoiceManager.Instance != null)
+        else if (NetworkVoiceManager.Instance != null)
         {
-            NetworkVoiceManager.Instance.SetOutputMuted(!IsSpeakerOn);
+            NetworkVoiceManager.Instance.ToggleOutputAudio();
         }
     }
 

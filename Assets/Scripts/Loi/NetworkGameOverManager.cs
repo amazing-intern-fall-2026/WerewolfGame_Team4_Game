@@ -301,6 +301,8 @@ public class NetworkGameOverManager : MonoBehaviour
         }
     }
 
+    private float nextPhaseSyncSearchAt;
+
     private void OnNetworkWinnerChanged(Unity.Collections.FixedString64Bytes oldWinner, Unity.Collections.FixedString64Bytes newWinner)
     {
         string winner = newWinner.ToString();
@@ -344,9 +346,10 @@ public class NetworkGameOverManager : MonoBehaviour
             return;
         }
 
-        // Kết nối cachedPhaseSync nếu chưa có
-        if (cachedPhaseSync == null)
+        // Kết nối cachedPhaseSync nếu chưa có (tránh quét FindFirstObjectByType mỗi frame gây giật)
+        if (cachedPhaseSync == null && Time.unscaledTime >= nextPhaseSyncSearchAt)
         {
+            nextPhaseSyncSearchAt = Time.unscaledTime + 2f;
             cachedPhaseSync = FindFirstObjectByType<NetworkPhaseSync>();
             if (cachedPhaseSync != null)
             {
