@@ -25,14 +25,33 @@ public class AuthManager : MonoBehaviour
     }
 
     private static AuthManager _instance;
+    private static bool _isShuttingDown = false;
+
+    public static AuthManager ExistingInstance
+    {
+        get
+        {
+            if (_instance == null && !_isShuttingDown)
+            {
+                _instance = FindFirstObjectByType<AuthManager>();
+            }
+            return _instance;
+        }
+    }
+
     public static AuthManager Instance
     {
         get
         {
+            if (_isShuttingDown)
+            {
+                return _instance;
+            }
+
             if (_instance == null)
             {
                 _instance = FindFirstObjectByType<AuthManager>();
-                if (_instance == null)
+                if (_instance == null && Application.isPlaying)
                 {
                     GameObject go = new GameObject("AuthManager");
                     _instance = go.AddComponent<AuthManager>();
@@ -83,9 +102,17 @@ public class AuthManager : MonoBehaviour
     // Quy tắc regex kiểm tra Username theo chuẩn Unity Authentication (3-20 ký tự, alphanumeric và . - @ _)
     private static readonly Regex UsernameRegex = new Regex(@"^[a-zA-Z0-9.\-_@]{3,20}$", RegexOptions.Compiled);
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticState()
+    {
+        _instance = null;
+        _isShuttingDown = false;
+    }
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     private static void Bootstrap()
     {
+        _isShuttingDown = false;
         // Khởi tạo AuthManager ngay khi game chạy, trước khi load Scene đầu tiên
         _ = Instance;
     }
@@ -98,8 +125,23 @@ public class AuthManager : MonoBehaviour
             return;
         }
 
+        _isShuttingDown = false;
         _instance = this;
         DontDestroyOnLoad(gameObject);
+    }
+
+    private void OnApplicationQuit()
+    {
+        _isShuttingDown = true;
+    }
+
+    private void OnDestroy()
+    {
+        if (_instance == this)
+        {
+            _isShuttingDown = true;
+            _instance = null;
+        }
     }
 
     private async void Start()

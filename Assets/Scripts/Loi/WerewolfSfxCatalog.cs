@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Scripting;
 
 public enum SfxCue
 {
@@ -14,6 +15,7 @@ public enum SfxCue
 /// Lưu tham chiếu trực tiếp đến các file SFX có sẵn trong project
 /// để đóng gói qua Resources cùng bản build mà không tải thêm hay nhân bản file âm thanh.
 /// </summary>
+[Preserve]
 [CreateAssetMenu(fileName = "WerewolfSfxCatalog", menuName = "Werewolf/Audio/SFX Catalog")]
 public class WerewolfSfxCatalog : ScriptableObject
 {
@@ -27,11 +29,11 @@ public class WerewolfSfxCatalog : ScriptableObject
     public const string RoleConfigConfirmAssetPath = "Assets/Minigames/Fruit Collect/catch 4.wav";
 
     [Header("SFX Clips (Existing Project Audio Files Only)")]
-    [SerializeField] private AudioClip voteConfirmedClip;
-    [SerializeField] private AudioClip matchWinClip;
-    [SerializeField] private AudioClip matchLossClip;
-    [SerializeField] private AudioClip roleConfigStepClip;
-    [SerializeField] private AudioClip roleConfigConfirmClip;
+    [Preserve, SerializeField] private AudioClip voteConfirmedClip;
+    [Preserve, SerializeField] private AudioClip matchWinClip;
+    [Preserve, SerializeField] private AudioClip matchLossClip;
+    [Preserve, SerializeField] private AudioClip roleConfigStepClip;
+    [Preserve, SerializeField] private AudioClip roleConfigConfirmClip;
 
     public AudioClip VoteConfirmedClip => voteConfirmedClip;
     public AudioClip MatchWinClip => matchWinClip;

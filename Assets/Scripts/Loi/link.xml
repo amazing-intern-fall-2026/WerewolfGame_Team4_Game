@@ -1,0 +1,15 @@
+<linker>
+  <assembly fullname="UnityEngine.AudioModule">
+    <type fullname="UnityEngine.AudioSource" preserve="all" />
+    <type fullname="UnityEngine.AudioClip" preserve="all" />
+    <type fullname="UnityEngine.AudioListener" preserve="all" />
+    <type fullname="UnityEngine.AudioSettings" preserve="all" />
+    <type fullname="UnityEngine.AudioConfiguration" preserve="all" />
+  </assembly>
+  <assembly fullname="Assembly-CSharp">
+    <type fullname="WerewolfBgmManager" preserve="all" />
+    <type fullname="WerewolfBgmCatalog" preserve="all" />
+    <type fullname="WerewolfSfxCatalog" preserve="all" />
+    <type fullname="NetworkVoiceManager" preserve="all" />
+  </assembly>
+</linker>

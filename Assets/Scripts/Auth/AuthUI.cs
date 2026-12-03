@@ -87,11 +87,12 @@ public class AuthUI : MonoBehaviour
 
     private void TeardownAuthEvents()
     {
-        if (AuthManager.Instance != null)
+        var auth = AuthManager.ExistingInstance;
+        if (auth != null)
         {
-            AuthManager.Instance.OnAuthStateChanged -= OnAuthStateChanged;
-            AuthManager.Instance.OnAuthStatusUpdate -= OnAuthStatusUpdate;
-            AuthManager.Instance.OnAuthError -= OnAuthError;
+            auth.OnAuthStateChanged -= OnAuthStateChanged;
+            auth.OnAuthStatusUpdate -= OnAuthStatusUpdate;
+            auth.OnAuthError -= OnAuthError;
         }
     }
 
@@ -572,11 +573,11 @@ public class AuthUI : MonoBehaviour
         userBadgePanel.SetActive(false);
 
         RectTransform rect = badgeObj.GetComponent<RectTransform>();
-        rect.anchorMin = new Vector2(0.5f, 0.5f);
-        rect.anchorMax = new Vector2(0.5f, 0.5f);
-        rect.pivot = new Vector2(0.5f, 0.5f);
-        rect.anchoredPosition = new Vector2(-350, 165); // Nằm ngay phía trên nút Host ở bên trái với khoảng cách thoáng
-        rect.sizeDelta = new Vector2(420, 76);
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = new Vector2(0f, 1f);
+        rect.pivot = new Vector2(0f, 1f);
+        rect.anchoredPosition = new Vector2(24f, -20f);
+        rect.sizeDelta = new Vector2(460f, 68f);
 
         Image bg = badgeObj.GetComponent<Image>();
         bg.color = new Color(0.11f, 0.14f, 0.20f, 0.96f);
@@ -589,11 +590,16 @@ public class AuthUI : MonoBehaviour
                 ? $"<color=#68D391>Tài khoản:</color> <b>{AuthManager.Instance.CurrentUsername}</b>"
                 : $"<color=#F6AD55>Chế độ Khách:</color> <b>{AuthManager.Instance.CurrentUsername}</b>";
         }
-        userBadgeText = CreateText(badgeObj.transform, "UserBadgeText", initialBadgeText, new Vector2(-65, 0), new Vector2(270, 50), 24, Color.white, FontStyles.Bold);
+        userBadgeText = CreateText(badgeObj.transform, "UserBadgeText", initialBadgeText, new Vector2(-62f, 0f), new Vector2(296f, 48f), 21, Color.white, FontStyles.Bold);
         userBadgeText.alignment = TextAlignmentOptions.Left;
+        userBadgeText.enableAutoSizing = true;
+        userBadgeText.fontSizeMin = 15f;
+        userBadgeText.fontSizeMax = 21f;
+        userBadgeText.textWrappingMode = TextWrappingModes.NoWrap;
+        userBadgeText.overflowMode = TextOverflowModes.Ellipsis;
 
         // Nút Đăng xuất
-        signOutButton = CreateButton(badgeObj.transform, "SignOutBtn", "Đăng xuất", new Vector2(145, 0), new Vector2(115, 54), new Color(0.52f, 0.18f, 0.18f, 0.95f), 22);
+        signOutButton = CreateButton(badgeObj.transform, "SignOutBtn", "Đăng xuất", new Vector2(160f, 0f), new Vector2(116f, 48f), new Color(0.52f, 0.18f, 0.18f, 0.95f), 20);
     }
 
     // =========================================================

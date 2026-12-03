@@ -150,6 +150,145 @@ public class NetworkVoiceManager : MonoBehaviour
         IsInLobbyVoice = false;
     }
 
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (hasFocus && !_isApplicationQuitting && IsInitialized)
+        {
+            ConfigureAndroidAudioRoutingForVoice(IsInLobbyVoice);
+        }
+    }
+
+    /// <summary>
+    /// Trên Android, khi Vivox chuyển sang MODE_IN_COMMUNICATION hoặc ngắt kênh thoại,
+    /// đảm bảo âm thanh không bị kẹt ở loa thoại trong (earpiece) khi không cắm tai nghe/Bluetooth,
+    /// và khôi phục MODE_NORMAL cho STREAM_MUSIC (BGM/SFX) khi không ở trong kênh thoại.
+    /// </summary>
+    public static void ConfigureAndroidAudioRoutingForVoice(bool voiceChannelActive)
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            using var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+            using var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
+            if (activity == null) return;
+
+            using var audioManager = activity.Call<AndroidJavaObject>("getSystemService", "audio");
+            if (audioManager == null) return;
+
+            int sdkInt = 0;
+            using (var version = new AndroidJavaClass("android.os.Build$VERSION"))
+            {
+                sdkInt = version.GetStatic<int>("SDK_INT");
+            }
+
+            if (voiceChannelActive)
+            {
+                bool externalAudioConnected = IsExternalAndroidAudioRouteConnected(audioManager, sdkInt);
+                if (!externalAudioConnected)
+                {
+                    if (sdkInt >= 31)
+                    {
+                        TrySelectBuiltInSpeakerCommunicationDevice(audioManager);
+                    }
+                    else
+                    {
+                        audioManager.Call("setSpeakerphoneOn", true);
+                    }
+
+                    TrySetVivoxSpeakerphoneEnabled(true);
+                }
+            }
+            else
+            {
+                if (sdkInt >= 31)
+                {
+                    audioManager.Call("clearCommunicationDevice");
+                }
+                else
+                {
+                    audioManager.Call("setSpeakerphoneOn", false);
+                }
+
+                int mode = audioManager.Call<int>("getMode");
+                if (mode != 0) // AudioManager.MODE_NORMAL == 0
+                {
+                    audioManager.Call("setMode", 0);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning($"[VOICE] Không thể cập nhật định tuyến AudioManager Android: {ex.Message}");
+        }
+#endif
+    }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+    private static bool IsExternalAndroidAudioRouteConnected(AndroidJavaObject audioManager, int sdkInt)
+    {
+        try
+        {
+            if (sdkInt >= 23)
+            {
+                // AudioManager.GET_DEVICES_OUTPUTS == 2
+                using var devices = audioManager.Call<AndroidJavaObject>("getDevices", 2);
+                int length = devices != null ? devices.Get<int>("length") : 0;
+                using var arrayClass = new AndroidJavaClass("java.lang.reflect.Array");
+                for (int i = 0; i < length; i++)
+                {
+                    using var device = arrayClass.CallStatic<AndroidJavaObject>("get", devices, i);
+                    if (device == null) continue;
+                    int type = device.Call<int>("getType");
+                    // WiredHeadset(3), WiredHeadphones(4), BluetoothSco(7), BluetoothA2dp(8), UsbDevice(11), UsbHeadset(22), BleHeadset(26)
+                    if (type == 3 || type == 4 || type == 7 || type == 8 || type == 11 || type == 22 || type == 26)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            return audioManager.Call<bool>("isWiredHeadsetOn") ||
+                   audioManager.Call<bool>("isBluetoothScoOn") ||
+                   audioManager.Call<bool>("isBluetoothA2dpOn");
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void TrySelectBuiltInSpeakerCommunicationDevice(AndroidJavaObject audioManager)
+    {
+        using var devices = audioManager.Call<AndroidJavaObject>("getAvailableCommunicationDevices");
+        if (devices == null) return;
+        int size = devices.Call<int>("size");
+        for (int i = 0; i < size; i++)
+        {
+            using var device = devices.Call<AndroidJavaObject>("get", i);
+            if (device != null && device.Call<int>("getType") == 2) // AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            {
+                audioManager.Call<bool>("setCommunicationDevice", device);
+                return;
+            }
+        }
+    }
+
+    private static void TrySetVivoxSpeakerphoneEnabled(bool enabled)
+    {
+        try
+        {
+            using var aclClass = new AndroidJavaClass("com.vivox.sdk.AudioChangeListener");
+            using var instance = aclClass.CallStatic<AndroidJavaObject>("getInstance");
+            instance?.Call("setSpeakerphoneEnabled", enabled);
+        }
+        catch
+        {
+            // Tùy chọn bổ sung nếu Vivox Java AudioChangeListener đã khởi tạo
+        }
+    }
+#endif
+
     // =========================================================
     // KHỞI TẠO VÀ ĐĂNG NHẬP VIVOX
     // =========================================================
@@ -184,7 +323,11 @@ public class NetworkVoiceManager : MonoBehaviour
             if (VivoxService.Instance.InitializationState != VivoxInitializationState.Initialized)
             {
                 Debug.Log("[VOICE] Đang khởi tạo Vivox SDK (InitializeAsync)...");
-                await VivoxService.Instance.InitializeAsync();
+                var vivoxOptions = new VivoxConfigurationOptions
+                {
+                    DisableAudioDucking = true
+                };
+                await VivoxService.Instance.InitializeAsync(vivoxOptions);
             }
 
             if (!VivoxService.Instance.IsLoggedIn)
@@ -217,6 +360,7 @@ public class NetworkVoiceManager : MonoBehaviour
                     VivoxService.Instance.UnmuteOutputDevice();
                 }
                 HookVivoxParticipantEvents();
+                ConfigureAndroidAudioRoutingForVoice(IsInLobbyVoice);
                 Debug.Log($"[VOICE] Đã thiết lập trạng thái mute ban đầu cho Vivox: MicMuted={_isMicrophoneMuted}, OutputMuted={_isOutputMuted}");
             }
 
@@ -322,6 +466,7 @@ public class NetworkVoiceManager : MonoBehaviour
             // Áp dụng trạng thái người chơi đã chọn (_isMicrophoneMuted mặc định = true)
             SetMicrophoneMuted(_isMicrophoneMuted);
             ApplyOutputMute();
+            ConfigureAndroidAudioRoutingForVoice(true);
 
             Debug.Log($"VOICE | Đã tham gia thành công kênh thoại: {channelName}. MicMuted={IsMicrophoneMuted}, OutputMuted={IsOutputMuted}");
         }
@@ -441,6 +586,7 @@ public class NetworkVoiceManager : MonoBehaviour
             CurrentChannelName = null;
             IsInLobbyVoice = false;
             ClearAllParticipantSpeakingStates();
+            ConfigureAndroidAudioRoutingForVoice(false);
         }
     }
 
@@ -521,6 +667,7 @@ public class NetworkVoiceManager : MonoBehaviour
             CurrentChannelName = null;
             IsInLobbyVoice = false;
             ClearAllParticipantSpeakingStates();
+            ConfigureAndroidAudioRoutingForVoice(false);
             Debug.Log("[VOICE] [3/3] Đã uninitialize Vivox SDK hoàn tất.");
         }
         catch (Exception e)

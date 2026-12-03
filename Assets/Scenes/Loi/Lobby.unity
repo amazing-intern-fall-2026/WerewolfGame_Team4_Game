@@ -591,8 +591,8 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1320294511}
   m_HandleRect: {fileID: 1320294510}
   m_Direction: 0
-  m_Value: 0
-  m_Size: 0.9999998
+  m_Value: 1
+  m_Size: 0.9999999
   m_NumberOfSteps: 0
   m_OnValueChanged:
     m_PersistentCalls:
@@ -1516,6 +1516,7 @@ MonoBehaviour:
   playerListText: {fileID: 2138864518}
   startGameButton: {fileID: 1409460923}
   playerNameInput: {fileID: 1474694020}
+  useThuongGameplay: 1
   roomCodeDisplayText: {fileID: 0}
   speakerToggle: {fileID: 0}
   micToggle: {fileID: 0}
@@ -1898,7 +1899,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1249884768}
   m_HandleRect: {fileID: 1249884767}
   m_Direction: 2
-  m_Value: 1
+  m_Value: 0
   m_Size: 1
   m_NumberOfSteps: 0
   m_OnValueChanged:
@@ -3223,7 +3224,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "<color=#FFEAA7><b>PH\xD2NG CH\u1EDC TR\u1EACN \u0110\u1EA4U</b></color>"
+  m_text: "PH\xD2NG CH\u1EDC TR\u1EACN \u0110\u1EA4U"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}

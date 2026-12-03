@@ -29,6 +29,8 @@ public static class RoomManager
     public static string CurrentVoiceChannelId { get; set; }
     public static string CurrentLobbyId { get; set; } // UGS Lobby Id nếu có
     public static bool IsHostOfCurrentRoom { get; set; }
+    public static Allocation CurrentHostAllocation { get; private set; }
+    public static JoinAllocation CurrentClientJoinAllocation { get; private set; }
     private static CancellationTokenSource heartbeatCts;
 
     private static readonly string SharedRegistryFilePath = Path.Combine(Path.GetTempPath(), "Werewolf_LocalLobbies.json");
@@ -43,10 +45,17 @@ public static class RoomManager
         public ushort hostPort;
         public string voiceChannelId;
         public string relayJoinCode;
+        public string relayProtocol = "dtls";
+        public bool usesRelay;
         public int currentPlayers;
         public int maxPlayers;
         public long lastHeartbeat;
         public bool isClosed;
+        public string errorStage;
+        public string errorMessage;
+
+        [NonSerialized] public Allocation hostAllocation;
+        [NonSerialized] public JoinAllocation clientJoinAllocation;
     }
 
     [Serializable]
@@ -186,7 +195,7 @@ public static class RoomManager
     public static async Task<RoomSessionData> CreateRoomSessionAsync(int maxPlayers = DEFAULT_MAX_PLAYERS)
     {
         // 0. Nếu đang còn giữ Lobby cũ, đóng sạch sẽ trước khi tạo mới để tránh lỗi "Player already in lobby"
-        if (!string.IsNullOrEmpty(CurrentLobbyId) || !string.IsNullOrEmpty(CurrentRoomCode))
+        if (!string.IsNullOrEmpty(CurrentLobbyId) || !string.IsNullOrEmpty(CurrentRoomCode) || CurrentHostAllocation != null || CurrentClientJoinAllocation != null)
         {
             await CloseCurrentRoomAsync();
         }
@@ -204,6 +213,8 @@ public static class RoomManager
             hostPort = hostPort,
             voiceChannelId = voiceChannel,
             relayJoinCode = string.Empty,
+            relayProtocol = "dtls",
+            usesRelay = false,
             currentPlayers = 1,
             maxPlayers = maxPlayers,
             lastHeartbeat = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
@@ -213,73 +224,107 @@ public static class RoomManager
         CurrentRoomCode = roomCode;
         CurrentVoiceChannelId = voiceChannel;
         IsHostOfCurrentRoom = true;
+        CurrentHostAllocation = null;
+        CurrentClientJoinAllocation = null;
 
-        // Lưu vào Local Shared Registry (hoạt động 100% giữa các process trên cùng máy)
-        RegisterRoomInLocalRegistry(sessionData);
+        bool servicesInitialized = UnityServices.State == ServicesInitializationState.Initialized;
+        bool isSignedIn = servicesInitialized && AuthenticationService.Instance != null && AuthenticationService.Instance.IsSignedIn;
 
-        // Thử đăng ký lên UGS Lobby & Relay nếu UGS đã sẵn sàng
+        Debug.Log($"[HOST 1/7] Unity Services initialized = {servicesInitialized} (State={UnityServices.State})");
+        Debug.Log($"[HOST 2/7] Authentication status = {(isSignedIn ? "Success" : "NotSignedIn")} | PlayerId={(isSignedIn ? AuthenticationService.Instance.PlayerId : "none")}");
+
+        if (!servicesInitialized || !isSignedIn)
+        {
+            if (Application.isMobilePlatform)
+            {
+                sessionData.isClosed = true;
+                sessionData.errorStage = !servicesInitialized ? "UnityServicesInit" : "Authentication";
+                sessionData.errorMessage = !servicesInitialized
+                    ? "Chưa khởi tạo Unity Services để tạo phòng trực tuyến."
+                    : "Chưa xác thực người chơi (Authentication) để tạo phòng trực tuyến.";
+                await CloseCurrentRoomAsync();
+                Debug.LogError($"[HOST ERROR] Dừng tạo phòng tại bước {sessionData.errorStage}: {sessionData.errorMessage}");
+                return sessionData;
+            }
+
+            // Chỉ dùng Local Direct Registry khi test offline/MPPM không bật UGS trên PC Editor
+            Debug.LogWarning("[HOST] UGS chưa đăng nhập -> chạy chế độ Local Direct (chỉ hỗ trợ trên cùng máy / MPPM).");
+            RegisterRoomInLocalRegistry(sessionData);
+            return sessionData;
+        }
+
+        // BƯỚC 3 & 4: Tạo Unity Relay Allocation và Relay Join Code TRƯỚC khi đăng Lobby
         try
         {
-            if (UnityServices.State == ServicesInitializationState.Initialized &&
-                AuthenticationService.Instance != null &&
-                AuthenticationService.Instance.IsSignedIn)
+            int maxRelayConnections = Mathf.Max(1, maxPlayers - 1);
+            Allocation allocation = await RelayService.Instance.CreateAllocationAsync(maxRelayConnections);
+            if (allocation == null)
             {
-                // Thử tạo Relay allocation
-                try
-                {
-                    Allocation allocation = await RelayService.Instance.CreateAllocationAsync(maxPlayers);
-                    string relayJoinCode = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId);
-                    sessionData.relayJoinCode = relayJoinCode;
-                }
-                catch (Exception relayEx)
-                {
-                    Debug.LogWarning($"[RoomManager] UGS Relay không khả dụng (dùng Direct Port): {relayEx.Message}");
-                }
-
-                // Thử tạo UGS Lobby
-                try
-                {
-                    var options = new CreateLobbyOptions
-                    {
-                        IsPrivate = false,
-                        Data = new Dictionary<string, DataObject>
-                        {
-                            { "RoomCode", new DataObject(DataObject.VisibilityOptions.Public, roomCode, DataObject.IndexOptions.S1) },
-                            { "VoiceChannelId", new DataObject(DataObject.VisibilityOptions.Public, voiceChannel) },
-                            { "HostPort", new DataObject(DataObject.VisibilityOptions.Public, hostPort.ToString()) },
-                            { "RelayJoinCode", new DataObject(DataObject.VisibilityOptions.Public, sessionData.relayJoinCode ?? string.Empty) }
-                        }
-                    };
-
-                    Lobby lobby = await LobbyService.Instance.CreateLobbyAsync("Werewolf_" + roomCode, maxPlayers, options);
-                    CurrentLobbyId = lobby.Id;
-
-                    // Log dữ liệu thực tế Host theo yêu cầu Section 2.C
-                    string dataKeys = options.Data != null ? string.Join(", ", options.Data.Keys) : "none";
-                    string roomCodeVis = options.Data != null && options.Data.ContainsKey("RoomCode") ? options.Data["RoomCode"].Visibility.ToString() : "unknown";
-                    Debug.Log($"[RoomManager] Host tạo Lobby thành công:");
-                    Debug.Log($"[RoomManager] - Lobby ID: {lobby.Id}");
-                    Debug.Log($"[RoomManager] - Lobby Name: {lobby.Name}");
-                    Debug.Log($"[RoomManager] - Room Code: {roomCode}");
-                    Debug.Log($"[RoomManager] - Lobby Data keys: [{dataKeys}]");
-                    Debug.Log($"[RoomManager] - Visibility của Room Code: {roomCodeVis}");
-                    Debug.Log($"[RoomManager] - Lobby State: Active, IsPrivate={lobby.IsPrivate}, IsLocked={lobby.IsLocked}");
-
-                    // Khởi động Heartbeat định kỳ 15s để giữ Lobby sống trên UGS
-                    StartHeartbeat(lobby.Id);
-                }
-                catch (Exception lobbyEx)
-                {
-                    Debug.LogWarning($"[RoomManager] UGS Lobby Service không khả dụng (dùng Local Hub): {lobbyEx.Message}");
-                }
+                throw new InvalidOperationException("RelayService.CreateAllocationAsync trả về null.");
             }
+
+            Debug.Log($"[HOST 3/7] Relay Allocation created | AllocationId={allocation.AllocationId} | Region={allocation.Region} | MaxConnections={maxRelayConnections}");
+
+            string relayJoinCode = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId);
+            if (string.IsNullOrWhiteSpace(relayJoinCode))
+            {
+                throw new InvalidOperationException("RelayService.GetJoinCodeAsync trả về rỗng.");
+            }
+
+            Debug.Log($"[HOST 4/7] Relay Join Code generated | RoomCode={roomCode} | RelayJoinCode={relayJoinCode}");
+
+            sessionData.hostAllocation = allocation;
+            sessionData.relayJoinCode = relayJoinCode;
+            sessionData.relayProtocol = "dtls";
+            sessionData.usesRelay = true;
+            CurrentHostAllocation = allocation;
         }
-        catch (Exception ex)
+        catch (Exception relayEx)
         {
-            Debug.LogWarning($"[RoomManager] Bỏ qua UGS Cloud, chạy ở chế độ Local Hub: {ex.Message}");
+            sessionData.isClosed = true;
+            sessionData.errorStage = "RelayAllocation";
+            sessionData.errorMessage = $"Không thể tạo Unity Relay Allocation: {relayEx.Message}";
+            Debug.LogError($"[HOST ERROR] Thất bại bước RelayAllocation: {relayEx}");
+            await CloseCurrentRoomAsync();
+            return sessionData;
         }
 
-        // Cập nhật lại registry sau khi có thêm thông tin
+        // BƯỚC 5: Tạo Unity Lobby chứa RoomCode và RelayJoinCode đã tạo
+        try
+        {
+            var options = new CreateLobbyOptions
+            {
+                IsPrivate = false,
+                Data = new Dictionary<string, DataObject>
+                {
+                    { "RoomCode", new DataObject(DataObject.VisibilityOptions.Public, roomCode, DataObject.IndexOptions.S1) },
+                    { "VoiceChannelId", new DataObject(DataObject.VisibilityOptions.Public, voiceChannel) },
+                    { "HostPort", new DataObject(DataObject.VisibilityOptions.Public, hostPort.ToString()) },
+                    { "RelayJoinCode", new DataObject(DataObject.VisibilityOptions.Public, sessionData.relayJoinCode) },
+                    { "RelayProtocol", new DataObject(DataObject.VisibilityOptions.Public, sessionData.relayProtocol) }
+                }
+            };
+
+            Lobby lobby = await LobbyService.Instance.CreateLobbyAsync("Werewolf_" + roomCode, maxPlayers, options);
+            CurrentLobbyId = lobby.Id;
+            sessionData.sessionId = lobby.Id;
+
+            string dataKeys = options.Data != null ? string.Join(", ", options.Data.Keys) : "none";
+            Debug.Log($"[HOST 5/7] Lobby created | LobbyId={lobby.Id} | RoomCode={roomCode} | RelayJoinCode={sessionData.relayJoinCode} | Keys=[{dataKeys}]");
+
+            StartHeartbeat(lobby.Id);
+        }
+        catch (Exception lobbyEx)
+        {
+            sessionData.isClosed = true;
+            sessionData.errorStage = "LobbyCreate";
+            sessionData.errorMessage = $"Không thể tạo Unity Lobby: {lobbyEx.Message}";
+            Debug.LogError($"[HOST ERROR] Thất bại bước LobbyCreate: {lobbyEx}");
+            await CloseCurrentRoomAsync();
+            return sessionData;
+        }
+
+        // Lưu thêm vào Local Registry (kèm RelayJoinCode để MPPM trên cùng PC cũng dùng đúng luồng Relay)
         RegisterRoomInLocalRegistry(sessionData);
         return sessionData;
     }
@@ -319,45 +364,44 @@ public static class RoomManager
     public static async Task<RoomLookupResult> LookupRoomAsync(string rawRoomCode)
     {
         string roomCode = rawRoomCode?.Trim();
-
-        // Log Client Room Code nhập vào theo yêu cầu Section 2.C
-        Debug.Log($"[RoomManager] Client Room Code nhập vào: '{roomCode}'");
+        Debug.Log($"[CLIENT] RoomCode nhập vào: '{roomCode}'");
 
         if (!IsValidRoomCode(roomCode))
         {
-            Debug.LogWarning($"[RoomManager] Lý do không tìm thấy phòng: Mã '{roomCode}' không đúng định dạng (phải gồm đúng 6 chữ số).");
+            Debug.LogWarning($"[CLIENT ERROR] RoomCode '{roomCode}' sai định dạng (phải gồm đúng 6 chữ số).");
             return new RoomLookupResult
             {
                 success = false,
+                failedStage = "ValidateRoomCode",
                 errorMessage = "Mã phòng không đúng định dạng (phải gồm đúng 6 chữ số)."
             };
         }
 
-        // 1. Kiểm tra trong Local Registry trước (cực nhanh và tối ưu cho MPPM / LAN)
+        // 1. Kiểm tra Local Registry cho chế độ offline/test nội bộ trên cùng máy (khi không dùng Relay)
         RoomSessionData localRoom = GetRoomFromLocalRegistry(roomCode);
-        if (localRoom != null)
+        if (localRoom != null && !localRoom.usesRelay)
         {
             if (localRoom.isClosed)
             {
-                Debug.LogWarning($"[RoomManager] Lý do không tìm thấy phòng: Phòng '{roomCode}' trong Local Registry đã đóng hoặc kết thúc.");
                 return new RoomLookupResult
                 {
                     success = false,
+                    failedStage = "LocalRoomClosed",
                     errorMessage = "Phòng này đã đóng hoặc kết thúc."
                 };
             }
 
             if (localRoom.currentPlayers >= localRoom.maxPlayers)
             {
-                Debug.LogWarning($"[RoomManager] Lý do không tìm thấy phòng: Phòng '{roomCode}' trong Local Registry đã đầy người chơi.");
                 return new RoomLookupResult
                 {
                     success = false,
+                    failedStage = "LocalRoomFull",
                     errorMessage = "Phòng đã đầy người chơi."
                 };
             }
 
-            Debug.Log($"[RoomManager] Client tìm thấy phòng '{roomCode}' trong Local Registry (Port: {localRoom.hostPort})");
+            Debug.Log($"[CLIENT] Tìm thấy phòng Local Direct '{roomCode}' (Port: {localRoom.hostPort})");
             return new RoomLookupResult
             {
                 success = true,
@@ -365,135 +409,219 @@ public static class RoomManager
             };
         }
 
-        // 2. Nếu không có trong Local Registry, thử tìm qua UGS Lobby Service (nếu online) với retry có giới hạn
+        bool servicesInitialized = UnityServices.State == ServicesInitializationState.Initialized;
+        bool isSignedIn = servicesInitialized && AuthenticationService.Instance != null && AuthenticationService.Instance.IsSignedIn;
+        Debug.Log($"[CLIENT 1/10] Unity Services initialized = {servicesInitialized}");
+        Debug.Log($"[CLIENT 2/10] Authentication status = {(isSignedIn ? "Success" : "Failure")} | PlayerId={(isSignedIn ? AuthenticationService.Instance.PlayerId : "none")}");
+
+        if (!servicesInitialized || !isSignedIn)
+        {
+            return new RoomLookupResult
+            {
+                success = false,
+                failedStage = !servicesInitialized ? "UnityServicesInit" : "Authentication",
+                errorMessage = !servicesInitialized
+                    ? "Lỗi ở bước khởi tạo Unity Services. Vui lòng kiểm tra kết nối mạng."
+                    : "Lỗi ở bước xác thực người chơi (Authentication). Vui lòng đăng nhập lại."
+            };
+        }
+
+        // Nếu đang kẹt trong Lobby cũ, rời trước khi tìm/vào Lobby mới
+        if (!string.IsNullOrEmpty(CurrentLobbyId))
+        {
+            await CloseCurrentRoomAsync();
+        }
+
+        // 2. Tìm Unity Lobby theo RoomCode (S1 EQ roomCode)
+        Lobby foundLobby = null;
         string lastFailureReason = null;
         try
         {
-            if (UnityServices.State == ServicesInitializationState.Initialized &&
-                AuthenticationService.Instance != null &&
-                AuthenticationService.Instance.IsSignedIn)
+            Debug.Log($"[CLIENT] Đang truy vấn UGS Lobby với Filter S1 EQ '{roomCode}'...");
+            var queryOptions = new QueryLobbiesOptions
             {
-                // Log Query Filter đang sử dụng theo yêu cầu Section 2.C
-                Debug.Log($"[RoomManager] Client Query Filter: S1 EQ '{roomCode}'");
-
-                var queryOptions = new QueryLobbiesOptions
+                Count = 10,
+                Filters = new List<QueryFilter>
                 {
-                    Count = 10,
-                    Filters = new List<QueryFilter>
-                    {
-                        new QueryFilter(QueryFilter.FieldOptions.S1, roomCode, QueryFilter.OpOptions.EQ)
-                    }
-                };
+                    new QueryFilter(QueryFilter.FieldOptions.S1, roomCode, QueryFilter.OpOptions.EQ)
+                }
+            };
 
-                const int maxAttempts = 3;
-                for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            const int maxAttempts = 3;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                QueryResponse response = await LobbyService.Instance.QueryLobbiesAsync(queryOptions);
+                int resultCount = response?.Results?.Count ?? 0;
+                Debug.Log($"[CLIENT] Số Lobby nhận được: {resultCount} (Lần thử {attempt}/{maxAttempts})");
+
+                if (response != null && response.Results != null && response.Results.Count > 0)
                 {
-                    QueryResponse response = await LobbyService.Instance.QueryLobbiesAsync(queryOptions);
-                    int resultCount = response?.Results?.Count ?? 0;
-
-                    // Log Số Lobby nhận được theo yêu cầu Section 2.C
-                    Debug.Log($"[RoomManager] Client số Lobby nhận được: {resultCount} (Lần thử {attempt}/{maxAttempts})");
-
-                    if (response != null && response.Results != null && response.Results.Count > 0)
-                    {
-                        for (int i = 0; i < response.Results.Count; i++)
-                        {
-                            var l = response.Results[i];
-                            string lCode = l.Data != null && l.Data.ContainsKey("RoomCode") ? l.Data["RoomCode"].Value : "Unknown";
-                            // Log Room Code của từng Lobby trả về theo yêu cầu Section 2.C
-                            Debug.Log($"[RoomManager] Lobby #{i + 1} trả về: ID={l.Id}, Name={l.Name}, RoomCode={lCode}, Slots={l.AvailableSlots}/{l.MaxPlayers}, IsLocked={l.IsLocked}");
-                        }
-
-                        Lobby ugsLobby = response.Results[0];
-
-                        if (ugsLobby.IsLocked)
-                        {
-                            lastFailureReason = $"Phòng '{roomCode}' đang bị khóa hoặc trận đấu đã bắt đầu.";
-                            Debug.LogWarning($"[RoomManager] Lý do không tìm thấy phòng: {lastFailureReason}");
-                            return new RoomLookupResult
-                            {
-                                success = false,
-                                errorMessage = "Phòng đang bị khóa hoặc trận đấu đã bắt đầu."
-                            };
-                        }
-
-                        if (ugsLobby.AvailableSlots <= 0)
-                        {
-                            lastFailureReason = $"Phòng '{roomCode}' đã đầy người chơi.";
-                            Debug.LogWarning($"[RoomManager] Lý do không tìm thấy phòng: {lastFailureReason}");
-                            return new RoomLookupResult
-                            {
-                                success = false,
-                                errorMessage = "Phòng đã đầy người chơi."
-                            };
-                        }
-
-                        string voiceChannel = ugsLobby.Data != null && ugsLobby.Data.ContainsKey("VoiceChannelId")
-                            ? ugsLobby.Data["VoiceChannelId"].Value
-                            : "ww-" + roomCode;
-
-                        string relayCode = ugsLobby.Data != null && ugsLobby.Data.ContainsKey("RelayJoinCode")
-                            ? ugsLobby.Data["RelayJoinCode"].Value
-                            : string.Empty;
-
-                        ushort port = BASE_PORT;
-                        if (ugsLobby.Data != null && ugsLobby.Data.ContainsKey("HostPort"))
-                        {
-                            ushort.TryParse(ugsLobby.Data["HostPort"].Value, out port);
-                        }
-
-                        var cloudSession = new RoomSessionData
-                        {
-                            roomCode = roomCode,
-                            sessionId = ugsLobby.Id,
-                            hostAddress = "127.0.0.1",
-                            hostPort = port,
-                            voiceChannelId = voiceChannel,
-                            relayJoinCode = relayCode,
-                            currentPlayers = ugsLobby.Players != null ? ugsLobby.Players.Count : 1,
-                            maxPlayers = ugsLobby.MaxPlayers,
-                            lastHeartbeat = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                            isClosed = false
-                        };
-
-                        Debug.Log($"[RoomManager] Tra cứu UGS Lobby thành công: RoomCode={roomCode}, LobbyId={ugsLobby.Id}, Voice={voiceChannel}");
-
-                        return new RoomLookupResult
-                        {
-                            success = true,
-                            sessionData = cloudSession
-                        };
-                    }
-
-                    // Nếu chưa tìm thấy kết quả và còn lượt thử, chờ một khoảng ngắn trước khi thử lại (UGS indexing delay)
-                    if (attempt < maxAttempts)
-                    {
-                        int delayMs = 800 + (attempt * 400); // 1200ms, 1600ms
-                        Debug.Log($"[RoomManager] Chưa thấy Lobby '{roomCode}' trên index UGS, đang chờ {delayMs}ms để thử lại (lần {attempt + 1}/{maxAttempts})...");
-                        await Task.Delay(delayMs);
-                    }
+                    foundLobby = response.Results[0];
+                    break;
                 }
 
-                lastFailureReason = $"Không tìm thấy Lobby nào trên UGS với RoomCode '{roomCode}' sau {maxAttempts} lần truy vấn.";
-            }
-            else
-            {
-                lastFailureReason = "Chưa kết nối Unity Services hoặc không có mạng/Authentication.";
+                if (attempt < maxAttempts)
+                {
+                    int delayMs = 800 + (attempt * 400);
+                    await Task.Delay(delayMs);
+                }
             }
         }
-        catch (Exception ex)
+        catch (Exception queryEx)
         {
-            lastFailureReason = $"Ngoại lệ khi tra cứu UGS Lobby: {ex.Message}";
-            Debug.LogWarning($"[RoomManager] {lastFailureReason}");
+            lastFailureReason = $"Ngoại lệ khi tìm Lobby: {queryEx.Message}";
+            Debug.LogWarning($"[CLIENT ERROR] Thất bại bước LobbyLookup: {lastFailureReason}");
+            return new RoomLookupResult
+            {
+                success = false,
+                failedStage = "LobbyLookup",
+                errorMessage = $"Lỗi khi tìm phòng '{roomCode}' trên máy chủ Lobby: {queryEx.Message}"
+            };
         }
 
-        // Log Lý do không tìm thấy phòng theo yêu cầu Section 2.C
-        Debug.LogWarning($"[RoomManager] Lý do không tìm thấy phòng: {lastFailureReason ?? "Phòng không tồn tại hoặc đã hết hạn."}");
+        if (foundLobby == null)
+        {
+            lastFailureReason = $"Không tìm thấy phòng với mã '{roomCode}'.";
+            Debug.LogWarning($"[CLIENT ERROR] Thất bại bước LobbyLookup: {lastFailureReason}");
+            return new RoomLookupResult
+            {
+                success = false,
+                failedStage = "LobbyLookup",
+                errorMessage = $"Không tìm thấy phòng với mã '{roomCode}'. Vui lòng kiểm tra lại!"
+            };
+        }
+
+        Debug.Log($"[CLIENT 3/10] Lobby found | LobbyId={foundLobby.Id} | RoomCode={roomCode} | Slots={foundLobby.AvailableSlots}/{foundLobby.MaxPlayers} | IsLocked={foundLobby.IsLocked}");
+
+        if (foundLobby.IsLocked)
+        {
+            return new RoomLookupResult
+            {
+                success = false,
+                failedStage = "LobbyLocked",
+                errorMessage = "Phòng đang bị khóa hoặc trận đấu đã bắt đầu."
+            };
+        }
+
+        if (foundLobby.AvailableSlots <= 0)
+        {
+            return new RoomLookupResult
+            {
+                success = false,
+                failedStage = "LobbyFull",
+                errorMessage = "Phòng đã đầy người chơi."
+            };
+        }
+
+        // 3. Tham gia Unity Lobby bằng JoinLobbyByIdAsync
+        Lobby joinedLobby;
+        try
+        {
+            joinedLobby = await LobbyService.Instance.JoinLobbyByIdAsync(foundLobby.Id);
+            CurrentLobbyId = joinedLobby.Id;
+            IsHostOfCurrentRoom = false;
+            Debug.Log($"[CLIENT 4/10] Lobby joined | LobbyId={joinedLobby.Id} | Players={joinedLobby.Players?.Count ?? 0}/{joinedLobby.MaxPlayers}");
+        }
+        catch (LobbyServiceException lobbyJoinEx) when (
+            lobbyJoinEx.Reason == LobbyExceptionReason.LobbyConflict ||
+            lobbyJoinEx.Reason == LobbyExceptionReason.Conflict ||
+            (lobbyJoinEx.Message != null && lobbyJoinEx.Message.IndexOf("already", StringComparison.OrdinalIgnoreCase) >= 0))
+        {
+            joinedLobby = await LobbyService.Instance.GetLobbyAsync(foundLobby.Id);
+            CurrentLobbyId = joinedLobby.Id;
+            IsHostOfCurrentRoom = false;
+            Debug.Log($"[CLIENT 4/10] Lobby already joined -> refreshed | LobbyId={joinedLobby.Id}");
+        }
+        catch (Exception joinLobbyEx)
+        {
+            Debug.LogError($"[CLIENT ERROR] Thất bại bước LobbyJoin: {joinLobbyEx}");
+            return new RoomLookupResult
+            {
+                success = false,
+                failedStage = "LobbyJoin",
+                errorMessage = $"Không thể tham gia Lobby '{roomCode}': {joinLobbyEx.Message}"
+            };
+        }
+
+        // 4. Đọc đúng RelayJoinCode từ dữ liệu Lobby (tuyệt đối không nhầm với RoomCode 6 số)
+        string voiceChannel = joinedLobby.Data != null && joinedLobby.Data.ContainsKey("VoiceChannelId")
+            ? joinedLobby.Data["VoiceChannelId"].Value
+            : "ww-" + roomCode;
+
+        string relayCode = joinedLobby.Data != null && joinedLobby.Data.ContainsKey("RelayJoinCode")
+            ? joinedLobby.Data["RelayJoinCode"].Value?.Trim()
+            : string.Empty;
+
+        string relayProtocol = joinedLobby.Data != null && joinedLobby.Data.ContainsKey("RelayProtocol")
+            ? joinedLobby.Data["RelayProtocol"].Value?.Trim()
+            : "dtls";
+        if (string.IsNullOrEmpty(relayProtocol)) relayProtocol = "dtls";
+
+        ushort port = BASE_PORT;
+        if (joinedLobby.Data != null && joinedLobby.Data.ContainsKey("HostPort"))
+        {
+            ushort.TryParse(joinedLobby.Data["HostPort"].Value, out port);
+        }
+
+        if (string.IsNullOrWhiteSpace(relayCode))
+        {
+            Debug.LogError($"[CLIENT ERROR] Thất bại bước RelayJoinCode: Lobby {joinedLobby.Id} (RoomCode={roomCode}) không chứa RelayJoinCode.");
+            await CloseCurrentRoomAsync();
+            return new RoomLookupResult
+            {
+                success = false,
+                failedStage = "RelayJoinCode",
+                errorMessage = $"Phòng '{roomCode}' chưa sẵn sàng Relay (thiếu RelayJoinCode từ Host)."
+            };
+        }
+
+        Debug.Log($"[CLIENT 5/10] Relay Join Code retrieved | RoomCode={roomCode} | RelayJoinCode={relayCode} | Protocol={relayProtocol}");
+
+        // 5. Tham gia Unity Relay bằng JoinAllocationAsync
+        JoinAllocation joinAllocation;
+        try
+        {
+            joinAllocation = await RelayService.Instance.JoinAllocationAsync(relayCode);
+            if (joinAllocation == null)
+            {
+                throw new InvalidOperationException("RelayService.JoinAllocationAsync trả về null.");
+            }
+            CurrentClientJoinAllocation = joinAllocation;
+            Debug.Log($"[CLIENT 6/10] Relay Join Allocation success | AllocationId={joinAllocation.AllocationId} | Region={joinAllocation.Region}");
+        }
+        catch (Exception relayJoinEx)
+        {
+            Debug.LogError($"[CLIENT ERROR] Thất bại bước RelayJoinAllocation (RelayJoinCode={relayCode}): {relayJoinEx}");
+            await CloseCurrentRoomAsync();
+            return new RoomLookupResult
+            {
+                success = false,
+                failedStage = "RelayJoinAllocation",
+                errorMessage = $"Không thể kết nối Relay cho phòng '{roomCode}' (JoinCode={relayCode}): {relayJoinEx.Message}"
+            };
+        }
+
+        var cloudSession = new RoomSessionData
+        {
+            roomCode = roomCode,
+            sessionId = joinedLobby.Id,
+            hostAddress = string.Empty,
+            hostPort = port,
+            voiceChannelId = voiceChannel,
+            relayJoinCode = relayCode,
+            relayProtocol = relayProtocol,
+            usesRelay = true,
+            clientJoinAllocation = joinAllocation,
+            currentPlayers = joinedLobby.Players != null ? joinedLobby.Players.Count : 1,
+            maxPlayers = joinedLobby.MaxPlayers,
+            lastHeartbeat = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            isClosed = false
+        };
 
         return new RoomLookupResult
         {
-            success = false,
-            errorMessage = $"Không tìm thấy phòng với mã '{roomCode}'. Vui lòng kiểm tra lại!"
+            success = true,
+            sessionData = cloudSession
         };
     }
 
@@ -505,6 +633,7 @@ public static class RoomManager
     {
         StopHeartbeat();
 
+        bool wasHost = IsHostOfCurrentRoom;
         string codeToClose = CurrentRoomCode;
         string lobbyIdToClose = CurrentLobbyId;
 
@@ -512,14 +641,16 @@ public static class RoomManager
         CurrentVoiceChannelId = null;
         CurrentLobbyId = null;
         IsHostOfCurrentRoom = false;
+        CurrentHostAllocation = null;
+        CurrentClientJoinAllocation = null;
 
-        // Xóa / Đánh dấu đóng trong Local Registry
-        if (!string.IsNullOrEmpty(codeToClose))
+        // Xóa / Đánh dấu đóng trong Local Registry nếu là Host
+        if (wasHost && !string.IsNullOrEmpty(codeToClose))
         {
             RemoveRoomFromLocalRegistry(codeToClose);
         }
 
-        // Đóng trên UGS Lobby nếu có LobbyId
+        // Đóng hoặc rời UGS Lobby nếu có LobbyId
         if (!string.IsNullOrEmpty(lobbyIdToClose))
         {
             try
@@ -528,13 +659,21 @@ public static class RoomManager
                     AuthenticationService.Instance != null &&
                     AuthenticationService.Instance.IsSignedIn)
                 {
-                    await LobbyService.Instance.DeleteLobbyAsync(lobbyIdToClose);
-                    Debug.Log($"[RoomManager] Đã xóa UGS Lobby {lobbyIdToClose}");
+                    if (wasHost)
+                    {
+                        await LobbyService.Instance.DeleteLobbyAsync(lobbyIdToClose);
+                        Debug.Log($"[RoomManager] Host đã xóa UGS Lobby {lobbyIdToClose}");
+                    }
+                    else
+                    {
+                        await LobbyService.Instance.RemovePlayerAsync(lobbyIdToClose, AuthenticationService.Instance.PlayerId);
+                        Debug.Log($"[RoomManager] Client đã rời UGS Lobby {lobbyIdToClose}");
+                    }
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[RoomManager] Lỗi khi xóa UGS Lobby {lobbyIdToClose}: {ex.Message}");
+                Debug.LogWarning($"[RoomManager] Lỗi khi {(wasHost ? "xóa" : "rời")} UGS Lobby {lobbyIdToClose}: {ex.Message}");
             }
         }
     }
@@ -722,6 +861,7 @@ public static class RoomManager
 public class RoomLookupResult
 {
     public bool success;
+    public string failedStage;
     public string errorMessage;
     public RoomManager.RoomSessionData sessionData;
 }

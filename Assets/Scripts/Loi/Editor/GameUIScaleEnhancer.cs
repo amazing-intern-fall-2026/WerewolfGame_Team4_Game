@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -706,7 +706,7 @@ public static class GameUIScaleEnhancer
                 TextMeshProUGUI roleTmp = roleBtnT.GetComponentInChildren<TextMeshProUGUI>();
                 if (roleTmp != null)
                 {
-                    roleTmp.text = "⚙ CẤU HÌNH VAI TRÒ";
+                    roleTmp.text = "CẤU HÌNH VAI TRÒ";
                     roleTmp.fontSize = 28f;
                     roleTmp.fontStyle = FontStyles.Bold;
                     if (font != null) { roleTmp.font = font; roleTmp.fontSharedMaterial = font.material; }
@@ -715,7 +715,7 @@ public static class GameUIScaleEnhancer
                 Image roleImg = roleBtnT.GetComponent<Image>();
                 if (roleImg != null) roleImg.color = new Color(0.17f, 0.30f, 0.49f, 1f);
                 EditorUtility.SetDirty(roleBtnT.gameObject);
-                log("  -> RoleSetupToggleButton: pos=(450, 10), size=(420, 84), font=28 Bold '⚙ CẤU HÌNH VAI TRÒ'");
+                log("  -> RoleSetupToggleButton: pos=(450, 10), size=(420, 84), font=28 Bold 'CẤU HÌNH VAI TRÒ'");
             }
 
             Transform voiceBtnT = canvas.transform.Find("JoinVoiceButton");
