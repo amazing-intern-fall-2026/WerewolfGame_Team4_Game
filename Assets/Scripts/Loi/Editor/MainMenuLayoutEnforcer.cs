@@ -19,8 +19,10 @@ public static class MainMenuLayoutEnforcer
     [MenuItem("Tools/UI/Enforce MainMenu Layout")]
     public static void EnforceLayout()
     {
+        if (EditorApplication.isPlayingOrWillChangePlaymode || Application.isPlaying) return;
+
         var activeScene = EditorSceneManager.GetActiveScene();
-        if (activeScene.name != "MainMenu") return;
+        if (!activeScene.IsValid() || activeScene.name != "MainMenu") return;
 
         bool changed = false;
 
@@ -89,8 +91,8 @@ public static class MainMenuLayoutEnforcer
             var rect = gameTitle.GetComponent<RectTransform>();
             if (rect != null)
             {
-                var targetPos = new Vector2(-134f, 180f);
-                var targetSize = new Vector2(760f, 70f);
+                var targetPos = new Vector2(-74f, 158f);
+                var targetSize = new Vector2(600f, 66f);
                 if (rect.anchoredPosition != targetPos || rect.sizeDelta != targetSize)
                 {
                     Undo.RecordObject(rect, "Enforce GameTitle Layout");

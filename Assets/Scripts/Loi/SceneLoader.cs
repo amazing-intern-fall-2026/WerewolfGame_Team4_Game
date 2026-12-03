@@ -248,6 +248,13 @@ public class SceneLoader : MonoBehaviour
         {
             if (clientId == NetworkManager.Singleton.LocalClientId || clientId == NetworkManager.ServerClientId)
             {
+                // Nếu vẫn đang ở MainMenu (trong quá trình thử StartClient từ NetworkUI), giữ nguyên MainMenu để hiển thị lỗi chi tiết
+                if (SceneManager.GetActiveScene().name == "MainMenu")
+                {
+                    Debug.Log($"SceneLoader: Bỏ qua reload MainMenu khi Client disconnect trong lúc kết nối (clientId={clientId}).");
+                    return;
+                }
+
                 Debug.Log($"SceneLoader: Client bi disconnect khoi Host (clientId={clientId}, localId={NetworkManager.Singleton.LocalClientId}).");
                 isLeaving = true;
                 CleanupNetworkSession();

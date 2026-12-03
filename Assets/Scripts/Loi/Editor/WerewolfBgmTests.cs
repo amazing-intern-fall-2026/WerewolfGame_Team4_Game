@@ -9,7 +9,7 @@ using UnityEngine;
 /// 2. MainMenu -> Lobby giữ nguyên 03_Limbo2 không phát lại/chồng âm
 /// 3. Host và Client cùng ở Lobby -> cùng phát cục bộ 03_Limbo2
 /// 4. Lobby -> Game -> Night -> 02_Darkness (Loop)
-/// 5. Night -> DayStart -> Village_Day_Ambience (Loop)
+/// 5. Night -> DayStart -> call_to_adventure_loop (Loop)
 /// 6. DayStart -> Event -> Task -> Discussion -> Voting -> giữ nguyên nhạc ban ngày
 /// 7. Day -> Night -> quay lại 02_Darkness
 /// 8. GameOver -> MainMenu -> trở về 03_Limbo2

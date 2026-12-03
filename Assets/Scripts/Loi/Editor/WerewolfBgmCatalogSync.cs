@@ -37,6 +37,10 @@ public static class WerewolfBgmCatalogSync
 
     public static WerewolfBgmCatalog EnsureCatalogAsset(bool saveImmediately = true)
     {
+        EnsureMobileBgmImportSettings(WerewolfBgmCatalog.MenuAndLobbyAssetPath, saveImmediately);
+        EnsureMobileBgmImportSettings(WerewolfBgmCatalog.NightAssetPath, saveImmediately);
+        EnsureMobileBgmImportSettings(WerewolfBgmCatalog.DayAssetPath, saveImmediately);
+
         AudioClip menuClip = AssetDatabase.LoadAssetAtPath<AudioClip>(WerewolfBgmCatalog.MenuAndLobbyAssetPath);
         AudioClip nightClip = AssetDatabase.LoadAssetAtPath<AudioClip>(WerewolfBgmCatalog.NightAssetPath);
         AudioClip dayClip = AssetDatabase.LoadAssetAtPath<AudioClip>(WerewolfBgmCatalog.DayAssetPath);
@@ -72,5 +76,70 @@ public static class WerewolfBgmCatalogSync
         }
 
         return catalog;
+    }
+
+    public static void EnsureMobileBgmImportSettings(string assetPath, bool saveImmediately = false)
+    {
+        EnsureMobileAudioImportSettings(
+            assetPath,
+            AudioClipLoadType.Streaming,
+            AudioCompressionFormat.Vorbis,
+            0.7f,
+            AudioSampleRateSetting.OptimizeSampleRate,
+            preloadAudioData: true,
+            saveImmediately: saveImmediately);
+    }
+
+    public static void EnsureMobileAudioImportSettings(
+        string assetPath,
+        AudioClipLoadType loadType,
+        AudioCompressionFormat compressionFormat,
+        float quality,
+        AudioSampleRateSetting sampleRateSetting,
+        bool preloadAudioData,
+        bool saveImmediately = false)
+    {
+        if (string.IsNullOrEmpty(assetPath)) return;
+        AudioImporter importer = AssetImporter.GetAtPath(assetPath) as AudioImporter;
+        if (importer == null) return;
+
+        bool changed = false;
+        AudioImporterSampleSettings def = importer.defaultSampleSettings;
+        if (def.loadType != loadType ||
+            def.compressionFormat != compressionFormat ||
+            Mathf.Abs(def.quality - quality) > 0.01f ||
+            def.sampleRateSetting != sampleRateSetting ||
+            def.preloadAudioData != preloadAudioData)
+        {
+            def.loadType = loadType;
+            def.compressionFormat = compressionFormat;
+            def.quality = quality;
+            def.sampleRateSetting = sampleRateSetting;
+            def.preloadAudioData = preloadAudioData;
+            importer.defaultSampleSettings = def;
+            changed = true;
+        }
+
+        AudioImporterSampleSettings androidSettings = importer.GetOverrideSampleSettings("Android");
+        if (!importer.ContainsSampleSettingsOverride("Android") ||
+            androidSettings.loadType != loadType ||
+            androidSettings.compressionFormat != compressionFormat ||
+            Mathf.Abs(androidSettings.quality - quality) > 0.01f ||
+            androidSettings.sampleRateSetting != sampleRateSetting ||
+            androidSettings.preloadAudioData != preloadAudioData)
+        {
+            androidSettings.loadType = loadType;
+            androidSettings.compressionFormat = compressionFormat;
+            androidSettings.quality = quality;
+            androidSettings.sampleRateSetting = sampleRateSetting;
+            androidSettings.preloadAudioData = preloadAudioData;
+            importer.SetOverrideSampleSettings("Android", androidSettings);
+            changed = true;
+        }
+
+        if (changed && saveImmediately)
+        {
+            importer.SaveAndReimport();
+        }
     }
 }

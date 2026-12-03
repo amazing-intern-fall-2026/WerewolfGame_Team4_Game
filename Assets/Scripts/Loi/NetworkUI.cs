@@ -1,9 +1,12 @@
 using System;
 using System.Collections;
 using System.Threading.Tasks;
+using Thuong.Online;
 using TMPro;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
+using Unity.Networking.Transport.Relay;
+using Unity.Services.Relay.Models;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -14,6 +17,22 @@ using UnityEngine.UI;
 /// </summary>
 public class NetworkUI : MonoBehaviour
 {
+    public enum ClientConnectStage
+    {
+        None,
+        LookupRoom,
+        ConfigureTransport,
+        StartClient,
+        WaitForNetcodeHandshake,
+        Connected
+    }
+
+    private const ushort RelayDisconnectTimeoutMs = 15000;
+    private const ushort RelayHeartbeatTimeoutMs = 1000;
+    private const int RelayConnectTimeoutMs = 1000;
+    private const int RelayMaxConnectAttempts = 30;
+    private const float ClientConnectTimeoutSeconds = 18f;
+
     [Header("UI References (Tự động gán/tạo nếu để trống)")]
     [SerializeField] private TMP_InputField roomCodeInput;
     [SerializeField] private TextMeshProUGUI statusText;
@@ -21,6 +40,14 @@ public class NetworkUI : MonoBehaviour
     [SerializeField] private Button clientButton;
 
     private bool isConnecting = false;
+    private bool isHostStartingLobby = false;
+    private ClientConnectStage clientConnectStage = ClientConnectStage.None;
+    private Coroutine connectionWatchdogCoroutine;
+    private Coroutine hostLobbyWatchdogCoroutine;
+    private string activeTargetRoomCode = string.Empty;
+    private RoomManager.RoomSessionData activeClientSession;
+    private SceneEventProgressStatus lastHostLoadStatus = SceneEventProgressStatus.Started;
+    private AsyncOperation hostLobbyLoadOp;
 
     private void Awake()
     {
@@ -40,13 +67,12 @@ public class NetworkUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        isConnecting = false;
+        isHostStartingLobby = false;
         TeardownAuthEvents();
-
-        if (NetworkManager.Singleton != null)
-        {
-            NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
-            NetworkManager.Singleton.OnClientDisconnectCallback -= OnClientDisconnected;
-        }
+        StopConnectionWatchdog();
+        StopHostLobbyWatchdog();
+        UnregisterNetworkCallbacks();
     }
 
     // =========================================================
@@ -252,9 +278,10 @@ public class NetworkUI : MonoBehaviour
 
     private void TeardownAuthEvents()
     {
-        if (AuthManager.Instance != null)
+        var auth = AuthManager.ExistingInstance;
+        if (auth != null)
         {
-            AuthManager.Instance.OnAuthStateChanged -= OnAuthStateChanged;
+            auth.OnAuthStateChanged -= OnAuthStateChanged;
         }
     }
 
@@ -372,84 +399,181 @@ public class NetworkUI : MonoBehaviour
         }
 
         isConnecting = true;
+        isHostStartingLobby = false;
+        StopConnectionWatchdog();
+        StopHostLobbyWatchdog();
+        activeTargetRoomCode = string.Empty;
+        activeClientSession = null;
         SceneLoader.CleanupNetworkSession();
-        SetStatus("Đang tạo phiên phòng mới và cấp phát mã...", Color.yellow);
+        SetStatus("Đang tạo phiên phòng mới và cấp phát Relay...", Color.yellow);
 
         try
         {
-            // 1. Sinh phiên phòng mới và mã phòng 6 chữ số
+            // 1. Sinh phiên phòng mới, tạo Relay Allocation + RelayJoinCode và đăng UGS Lobby (bước 1..5)
             RoomManager.RoomSessionData session = await RoomManager.CreateRoomSessionAsync();
-
-            SetStatus($"Đã tạo mã phòng: {session.roomCode}. Đang khởi động Host...", Color.yellow);
-
-            var transport = NetworkManager.Singleton.GetComponent<UnityTransport>();
-
-            // 2. Thử khởi động Host với cơ chế tự động thử cổng (Auto-port fallback)
-            // Đảm bảo khi test nhiều Host trên cùng 1 máy (MPPM) không bao giờ bị xung đột cổng!
-            ushort initialPort = session.hostPort;
-            bool result = false;
-            ushort boundPort = initialPort;
-
-            for (int attempt = 0; attempt < 10; attempt++)
+            if (session == null || session.isClosed)
             {
-                ushort portToTest = (ushort)(initialPort + attempt);
-
-                if (transport != null)
-                {
-                    transport.DisconnectTimeoutMS = 3000;
-                    transport.HeartbeatTimeoutMS = 500;
-                    transport.SetConnectionData("127.0.0.1", portToTest, "127.0.0.1");
-                }
-
-                result = NetworkManager.Singleton.StartHost();
-
-                if (result)
-                {
-                    boundPort = portToTest;
-                    break;
-                }
-                else
-                {
-                    Debug.LogWarning($"NETWORK UI | Cổng {portToTest} bị từ chối hoặc đang được dùng. Đang thử cổng tiếp theo ({portToTest + 1})...");
-                }
+                isConnecting = false;
+                string stage = session != null && !string.IsNullOrEmpty(session.errorStage) ? session.errorStage : "CreateRoomSession";
+                string errMsg = session != null && !string.IsNullOrEmpty(session.errorMessage)
+                    ? session.errorMessage
+                    : "Không thể khởi tạo phiên phòng trực tuyến.";
+                Debug.LogError($"[HOST ERROR] Dừng tạo phòng tại bước {stage}: {errMsg}");
+                SetStatus($"Tạo phòng thất bại ({stage}): {errMsg}", Color.red);
+                return;
             }
 
-            Debug.Log($"NETWORK UI | StartHost result: {result} trên cổng {boundPort}");
+            SetStatus($"Đã tạo mã phòng: {session.roomCode}. Đang cấu hình Transport & Host...", Color.yellow);
 
-            if (result)
+            var transport = NetworkManager.Singleton.GetComponent<UnityTransport>();
+            if (transport == null)
             {
-                session.hostPort = boundPort;
-                RoomManager.RegisterRoomInLocalRegistry(session);
+                isConnecting = false;
+                await RoomManager.CloseCurrentRoomAsync();
+                Debug.LogError("[HOST ERROR] Không tìm thấy UnityTransport trên NetworkManager.");
+                SetStatus("Lỗi: Không tìm thấy UnityTransport trên NetworkManager!", Color.red);
+                return;
+            }
 
-                if (boundPort != initialPort)
+            // Đồng bộ ConnectionApproval & ConnectionData giữa Host và Client
+            ThuongMainFlow.PrepareLobbyNetwork(NetworkManager.Singleton);
+
+            // Đăng ký callback trước khi StartHost
+            RegisterNetworkCallbacks();
+
+            bool result = false;
+            ushort boundPort = session.hostPort;
+
+            if (session.usesRelay)
+            {
+                if (session.hostAllocation == null)
                 {
-                    _ = RoomManager.UpdateHostPortInLobbyAsync(boundPort);
+                    isConnecting = false;
+                    UnregisterNetworkCallbacks();
+                    await RoomManager.CloseCurrentRoomAsync();
+                    Debug.LogError("[HOST ERROR] session.usesRelay=true nhưng hostAllocation bị null.");
+                    SetStatus("Lỗi Relay Allocation: Thiếu thông tin Relay Host.", Color.red);
+                    return;
                 }
 
-                SetStatus($"Tạo phòng {session.roomCode} thành công (Cổng {boundPort})! Đang vào Lobby...", Color.green);
+                string protocol = string.IsNullOrEmpty(session.relayProtocol) ? "dtls" : session.relayProtocol;
+                RelayServerData relayServerData = session.hostAllocation.ToRelayServerData(protocol);
+                ConfigureTransportTimeouts(transport);
+                transport.SetRelayServerData(relayServerData);
 
-                // Đăng ký callback
-                NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
-                NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
-                NetworkManager.Singleton.OnClientDisconnectCallback -= OnClientDisconnected;
-                NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnected;
+                Debug.Log($"[HOST 6/7] UnityTransport configured | Mode=Relay ({protocol}) | RoomCode={session.roomCode} | RelayJoinCode={session.relayJoinCode} | DisconnectTimeoutMS={transport.DisconnectTimeoutMS} | HeartbeatTimeoutMS={transport.HeartbeatTimeoutMS}");
 
-                // Load sang Scene Lobby
-                NetworkManager.Singleton.SceneManager.LoadScene("Lobby", LoadSceneMode.Single);
+                result = NetworkManager.Singleton.StartHost();
+                Debug.Log($"[HOST 7/7] NetworkManager StartHost result={result} | IsListening={NetworkManager.Singleton.IsListening} | IsHost={NetworkManager.Singleton.IsHost} | TransportProtocol={transport.Protocol}");
+            }
+            else if (!Application.isMobilePlatform)
+            {
+                // Chế độ Local Direct chỉ dùng khi offline trên PC Editor / MPPM
+                ushort initialPort = session.hostPort;
+                for (int attempt = 0; attempt < 10; attempt++)
+                {
+                    ushort portToTest = (ushort)(initialPort + attempt);
+                    ConfigureTransportTimeouts(transport);
+                    transport.SetConnectionData("127.0.0.1", portToTest, "127.0.0.1");
+
+                    result = NetworkManager.Singleton.StartHost();
+                    if (result)
+                    {
+                        boundPort = portToTest;
+                        break;
+                    }
+                    else
+                    {
+                        Debug.LogWarning($"NETWORK UI | Cổng {portToTest} bị từ chối hoặc đang được dùng. Đang thử cổng tiếp theo ({portToTest + 1})...");
+                    }
+                }
+
+                Debug.Log($"[HOST 6/7] UnityTransport configured | Mode=LocalDirect | Port={boundPort}");
+                Debug.Log($"[HOST 7/7] NetworkManager StartHost result={result} | IsListening={NetworkManager.Singleton.IsListening} | IsHost={NetworkManager.Singleton.IsHost}");
+            }
+            else
+            {
+                Debug.LogError("[HOST ERROR] Mobile build không được phép fallback sang Local Direct 127.0.0.1.");
+            }
+
+            if (result && NetworkManager.Singleton.IsListening)
+            {
+                session.hostPort = boundPort;
+                if (!session.usesRelay)
+                {
+                    RoomManager.RegisterRoomInLocalRegistry(session);
+                }
+
+                SetStatus(
+                    session.usesRelay
+                        ? $"Tạo phòng {session.roomCode} thành công (Relay)! Đang vào Lobby..."
+                        : $"Tạo phòng {session.roomCode} thành công (Local cổng {boundPort})! Đang vào Lobby...",
+                    Color.green);
+
+                isConnecting = false;
+                if (NetworkManager.Singleton.SceneManager == null)
+                {
+                    Debug.LogError("[HOST ERROR] NetworkManager.Singleton.SceneManager bị null khi chuẩn bị vào Lobby!");
+                    UnregisterNetworkCallbacks();
+                    NetworkManager.Singleton.Shutdown();
+                    await RoomManager.CloseCurrentRoomAsync();
+                    SetStatus($"Lỗi tạo phòng {session.roomCode}: NetworkSceneManager chưa sẵn sàng.", Color.red);
+                    return;
+                }
+
+                isHostStartingLobby = true;
+                hostLobbyLoadOp = null;
+                NetworkManager.Singleton.SceneManager.OnLoad -= OnHostSceneLoadStarted;
+                NetworkManager.Singleton.SceneManager.OnLoad += OnHostSceneLoadStarted;
+
+                lastHostLoadStatus = NetworkManager.Singleton.SceneManager.LoadScene("Lobby", LoadSceneMode.Single);
+                if (lastHostLoadStatus == SceneEventProgressStatus.InvalidSceneName)
+                {
+                    Debug.LogWarning("[HOST] LoadScene('Lobby') trả về InvalidSceneName, thử lại bằng đường dẫn đầy đủ Assets/Scenes/Loi/Lobby.unity...");
+                    lastHostLoadStatus = NetworkManager.Singleton.SceneManager.LoadScene("Assets/Scenes/Loi/Lobby.unity", LoadSceneMode.Single);
+                }
+
+                Debug.Log($"[HOST 8/8] NetworkSceneManager.LoadScene('Lobby') status={lastHostLoadStatus} | HasAsyncOp={hostLobbyLoadOp != null} | IsListening={NetworkManager.Singleton.IsListening} | EnableSceneManagement={NetworkManager.Singleton.NetworkConfig.EnableSceneManagement}");
+
+                if (lastHostLoadStatus != SceneEventProgressStatus.Started)
+                {
+                    isHostStartingLobby = false;
+                    Debug.LogError($"[HOST ERROR] Không thể chuyển sang Lobby: SceneEventProgressStatus={lastHostLoadStatus}");
+                    UnregisterNetworkCallbacks();
+                    if (NetworkManager.Singleton.IsListening)
+                    {
+                        NetworkManager.Singleton.Shutdown();
+                    }
+                    await RoomManager.CloseCurrentRoomAsync();
+                    SetStatus($"Không thể vào Lobby (SceneStatus={lastHostLoadStatus}). Hãy kiểm tra Build Settings.", Color.red);
+                    return;
+                }
+
+                hostLobbyWatchdogCoroutine = StartCoroutine(HostLobbyLoadWatchdog(6f, session.roomCode));
             }
             else
             {
                 isConnecting = false;
+                UnregisterNetworkCallbacks();
+                if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+                {
+                    NetworkManager.Singleton.Shutdown();
+                }
                 await RoomManager.CloseCurrentRoomAsync();
-                SetStatus($"Khởi động Host thất bại sau khi thử các cổng từ {initialPort} đến {initialPort + 9}! Hãy thử lại.", Color.red);
+                SetStatus("Khởi động Host thất bại! Đã đóng phòng tạm để tránh phòng ma. Vui lòng thử lại.", Color.red);
             }
         }
         catch (Exception ex)
         {
             isConnecting = false;
+            UnregisterNetworkCallbacks();
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                NetworkManager.Singleton.Shutdown();
+            }
             await RoomManager.CloseCurrentRoomAsync();
             SetStatus($"Lỗi khi tạo phòng: {ex.Message}", Color.red);
-            Debug.LogError($"NETWORK UI | Exception in StartHost: {ex}");
+            Debug.LogError($"[HOST ERROR] Exception in StartHost: {ex}");
         }
     }
 
@@ -490,66 +614,282 @@ public class NetworkUI : MonoBehaviour
         }
 
         isConnecting = true;
+        StopConnectionWatchdog();
+        clientConnectStage = ClientConnectStage.LookupRoom;
+        activeTargetRoomCode = code;
+        activeClientSession = null;
+
         // Dọn dẹp session cũ TRƯỚC KHI tìm kiếm và kết nối phòng mới
         SceneLoader.CleanupNetworkSession();
-        SetStatus($"Đang tìm kiếm phòng '{code}'...", Color.yellow);
+        SetStatus($"Đang tìm kiếm phòng '{code}' và kết nối Relay...", Color.yellow);
 
         try
         {
-            // 1. Tra cứu thông tin phòng
+            // 1. Tra cứu UGS Lobby bằng RoomCode, join Lobby, đọc RelayJoinCode và JoinAllocation (bước 1..6)
             RoomLookupResult lookup = await RoomManager.LookupRoomAsync(code);
 
-            if (!lookup.success || lookup.sessionData == null)
+            if (lookup == null || !lookup.success || lookup.sessionData == null)
             {
                 isConnecting = false;
-                SetStatus(lookup.errorMessage ?? $"Không tìm thấy phòng {code}!", Color.red);
+                string failedStage = lookup != null && !string.IsNullOrEmpty(lookup.failedStage) ? lookup.failedStage : "LookupRoom";
+                Debug.LogWarning($"[CLIENT ERROR] Dừng kết nối tại bước {failedStage}: {lookup?.errorMessage}");
+                SetStatus(lookup?.errorMessage ?? $"Không tìm thấy phòng {code}!", Color.red);
+                clientConnectStage = ClientConnectStage.None;
                 return;
             }
 
             RoomManager.RoomSessionData session = lookup.sessionData;
+            activeClientSession = session;
             RoomManager.CurrentRoomCode = session.roomCode;
             RoomManager.CurrentVoiceChannelId = session.voiceChannelId;
             RoomManager.IsHostOfCurrentRoom = false;
 
-            SetStatus($"Đã tìm thấy phòng {session.roomCode}. Đang kết nối...", Color.yellow);
+            SetStatus($"Đã tìm thấy phòng {session.roomCode}. Đang cấu hình Transport...", Color.yellow);
 
-            // 2. Cấu hình Transport
+            // 2. Cấu hình Transport & ConnectionApproval đồng bộ với Host
+            clientConnectStage = ClientConnectStage.ConfigureTransport;
             var transport = NetworkManager.Singleton.GetComponent<UnityTransport>();
-            if (transport != null)
+            if (transport == null)
             {
-                transport.DisconnectTimeoutMS = 3000;
-                transport.HeartbeatTimeoutMS = 500;
-                Debug.Log($"NETWORK UI | Client cấu hình kết nối tới {session.hostAddress}:{session.hostPort} (Phòng {session.roomCode})");
-                transport.SetConnectionData(session.hostAddress, session.hostPort);
+                isConnecting = false;
+                clientConnectStage = ClientConnectStage.None;
+                await RoomManager.CloseCurrentRoomAsync();
+                Debug.LogError("[CLIENT ERROR] Không tìm thấy UnityTransport trên NetworkManager.");
+                SetStatus("Lỗi: Không tìm thấy UnityTransport trên NetworkManager!", Color.red);
+                return;
             }
 
-            // 3. Đăng ký callback kiểm tra kết nối
-            NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
-            NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
-            NetworkManager.Singleton.OnClientDisconnectCallback -= OnClientDisconnected;
-            NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnected;
+            ThuongMainFlow.PrepareLobbyNetwork(NetworkManager.Singleton);
+            ConfigureTransportTimeouts(transport);
+
+            if (session.usesRelay)
+            {
+                if (session.clientJoinAllocation == null)
+                {
+                    isConnecting = false;
+                    clientConnectStage = ClientConnectStage.None;
+                    await RoomManager.CloseCurrentRoomAsync();
+                    Debug.LogError("[CLIENT ERROR] session.usesRelay=true nhưng clientJoinAllocation bị null.");
+                    SetStatus("Lỗi Relay Join Allocation: Thiếu thông tin kết nối Relay.", Color.red);
+                    return;
+                }
+
+                string protocol = string.IsNullOrEmpty(session.relayProtocol) ? "dtls" : session.relayProtocol;
+                RelayServerData relayServerData = session.clientJoinAllocation.ToRelayServerData(protocol);
+                transport.SetRelayServerData(relayServerData);
+
+                Debug.Log($"[CLIENT 7/10] UnityTransport configured | Mode=Relay ({protocol}) | RoomCode={session.roomCode} | RelayJoinCode={session.relayJoinCode} | DisconnectTimeoutMS={transport.DisconnectTimeoutMS} | HeartbeatTimeoutMS={transport.HeartbeatTimeoutMS}");
+            }
+            else if (!Application.isMobilePlatform)
+            {
+                transport.SetConnectionData(session.hostAddress, session.hostPort);
+                Debug.Log($"[CLIENT 7/10] UnityTransport configured | Mode=LocalDirect | Endpoint={session.hostAddress}:{session.hostPort} | RoomCode={session.roomCode}");
+            }
+            else
+            {
+                isConnecting = false;
+                clientConnectStage = ClientConnectStage.None;
+                await RoomManager.CloseCurrentRoomAsync();
+                Debug.LogError("[CLIENT ERROR] Mobile build từ chối kết nối Local Direct 127.0.0.1 vì thiếu Relay.");
+                SetStatus("Không thể kết nối: Phòng này không có dữ liệu Relay cho thiết bị di động.", Color.red);
+                return;
+            }
+
+            // 3. Đăng ký callback trước khi StartClient
+            RegisterNetworkCallbacks();
 
             // 4. Khởi động Client
+            clientConnectStage = ClientConnectStage.StartClient;
             bool result = NetworkManager.Singleton.StartClient();
-            Debug.Log($"NETWORK UI | StartClient result: {result}");
+            Debug.Log($"[CLIENT 8/10] NetworkManager StartClient result={result} | TransportProtocol={transport.Protocol}");
 
             if (!result)
             {
                 isConnecting = false;
+                clientConnectStage = ClientConnectStage.None;
+                UnregisterNetworkCallbacks();
+                await RoomManager.CloseCurrentRoomAsync();
+                Debug.LogError($"[CLIENT ERROR] StartClient trả về false tại phòng {code}.");
                 SetStatus($"Không thể khởi động kết nối Client tới phòng {code}!", Color.red);
             }
             else
             {
-                SetStatus($"Đang kết nối tới phòng {code}... Vui lòng đợi.", Color.yellow);
-                StartCoroutine(ClientConnectionTimeoutWatchdog(10f));
+                clientConnectStage = ClientConnectStage.WaitForNetcodeHandshake;
+                SetStatus($"Đang bắt tay Relay tới phòng {code}... Vui lòng đợi.", Color.yellow);
+                connectionWatchdogCoroutine = StartCoroutine(ClientConnectionTimeoutWatchdog(ClientConnectTimeoutSeconds));
             }
         }
         catch (Exception ex)
         {
             isConnecting = false;
-            SetStatus($"Lỗi kết nối phòng: {ex.Message}", Color.red);
-            Debug.LogError($"NETWORK UI | Exception in StartClient: {ex}");
+            var failedAt = clientConnectStage;
+            clientConnectStage = ClientConnectStage.None;
+            UnregisterNetworkCallbacks();
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                NetworkManager.Singleton.Shutdown();
+            }
+            await RoomManager.CloseCurrentRoomAsync();
+            SetStatus($"Lỗi kết nối phòng tại bước {failedAt}: {ex.Message}", Color.red);
+            Debug.LogError($"[CLIENT ERROR] Exception in StartClient at {failedAt}: {ex}");
         }
+    }
+
+    private void ConfigureTransportTimeouts(UnityTransport transport)
+    {
+        if (transport == null) return;
+        transport.DisconnectTimeoutMS = RelayDisconnectTimeoutMs;
+        transport.HeartbeatTimeoutMS = RelayHeartbeatTimeoutMs;
+        transport.ConnectTimeoutMS = RelayConnectTimeoutMs;
+        transport.MaxConnectAttempts = RelayMaxConnectAttempts;
+    }
+
+    private void RegisterNetworkCallbacks()
+    {
+        if (NetworkManager.Singleton == null) return;
+        NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
+        NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
+        NetworkManager.Singleton.OnClientDisconnectCallback -= OnClientDisconnected;
+        NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnected;
+        NetworkManager.Singleton.OnTransportFailure -= OnTransportFailure;
+        NetworkManager.Singleton.OnTransportFailure += OnTransportFailure;
+        NetworkManager.Singleton.OnServerStopped -= OnServerStopped;
+        NetworkManager.Singleton.OnServerStopped += OnServerStopped;
+    }
+
+    private void UnregisterNetworkCallbacks()
+    {
+        if (NetworkManager.Singleton == null) return;
+        NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
+        NetworkManager.Singleton.OnClientDisconnectCallback -= OnClientDisconnected;
+        NetworkManager.Singleton.OnTransportFailure -= OnTransportFailure;
+        NetworkManager.Singleton.OnServerStopped -= OnServerStopped;
+        if (NetworkManager.Singleton.SceneManager != null)
+        {
+            NetworkManager.Singleton.SceneManager.OnLoad -= OnHostSceneLoadStarted;
+        }
+    }
+
+    private void OnHostSceneLoadStarted(ulong clientId, string sceneName, LoadSceneMode loadSceneMode, AsyncOperation asyncOperation)
+    {
+        if (NetworkManager.Singleton == null || clientId != NetworkManager.Singleton.LocalClientId)
+        {
+            return;
+        }
+
+        if (string.Equals(sceneName, "Lobby", StringComparison.OrdinalIgnoreCase) ||
+            sceneName.EndsWith("/Lobby.unity", StringComparison.OrdinalIgnoreCase))
+        {
+            hostLobbyLoadOp = asyncOperation;
+        }
+    }
+
+    private void StopConnectionWatchdog()
+    {
+        if (connectionWatchdogCoroutine != null)
+        {
+            StopCoroutine(connectionWatchdogCoroutine);
+            connectionWatchdogCoroutine = null;
+        }
+    }
+
+    private void StopHostLobbyWatchdog()
+    {
+        if (hostLobbyWatchdogCoroutine != null)
+        {
+            StopCoroutine(hostLobbyWatchdogCoroutine);
+            hostLobbyWatchdogCoroutine = null;
+        }
+    }
+
+    private IEnumerator HostLobbyLoadWatchdog(float timeoutSeconds, string roomCode)
+    {
+        float timer = 0f;
+        bool updatedSlowStatus = false;
+        while (timer < timeoutSeconds)
+        {
+            if (SceneManager.GetActiveScene().name == "Lobby")
+            {
+                isHostStartingLobby = false;
+                hostLobbyWatchdogCoroutine = null;
+                yield break;
+            }
+
+            if (!updatedSlowStatus && timer >= 1.5f)
+            {
+                updatedSlowStatus = true;
+                string opState = hostLobbyLoadOp != null
+                    ? $"Op={hostLobbyLoadOp.progress * 100f:0}%, Done={hostLobbyLoadOp.isDone}"
+                    : "Op=null";
+                SetStatus($"Tạo phòng {roomCode} thành công! Đang chuyển Lobby ({opState})...", Color.yellow);
+            }
+
+            timer += Time.unscaledDeltaTime;
+            yield return null;
+        }
+
+        hostLobbyWatchdogCoroutine = null;
+        if (SceneManager.GetActiveScene().name != "Lobby" && isHostStartingLobby)
+        {
+            isHostStartingLobby = false;
+            var nm = NetworkManager.Singleton;
+            var transport = nm != null ? nm.GetComponent<UnityTransport>() : null;
+            string protocol = transport != null ? transport.Protocol.ToString() : "unknown";
+            bool isListening = nm != null && nm.IsListening;
+            bool isServer = nm != null && nm.IsServer;
+            bool sceneMgmt = nm != null && nm.NetworkConfig != null && nm.NetworkConfig.EnableSceneManagement;
+            string opState = hostLobbyLoadOp != null
+                ? $"Op={hostLobbyLoadOp.progress * 100f:0}%, Done={hostLobbyLoadOp.isDone}"
+                : "Op=null";
+
+            Debug.LogError(
+                $"[HOST ERROR] Scene 'Lobby' không chuyển sau {timeoutSeconds:0}s | RoomCode={roomCode} | LoadStatus={lastHostLoadStatus} | {opState} | ActiveScene={SceneManager.GetActiveScene().name} | IsListening={isListening} | IsServer={isServer} | EnableSceneManagement={sceneMgmt} | Protocol={protocol}");
+
+            SetStatus(
+                $"Vào Lobby thất bại sau {timeoutSeconds:0}s (LoadStatus={lastHostLoadStatus}, {opState}, Listening={isListening}, Protocol={protocol}).",
+                Color.red);
+
+            UnregisterNetworkCallbacks();
+            if (nm != null && nm.IsListening)
+            {
+                nm.Shutdown();
+            }
+            _ = RoomManager.CloseCurrentRoomAsync();
+        }
+    }
+
+    private void OnTransportFailure()
+    {
+        var nm = NetworkManager.Singleton;
+        bool wasConnectingClient = isConnecting;
+        bool wasStartingHost = isHostStartingLobby;
+        isConnecting = false;
+        isHostStartingLobby = false;
+        StopConnectionWatchdog();
+        StopHostLobbyWatchdog();
+
+        Debug.LogError($"[NETWORK ERROR] OnTransportFailure fired! WasConnectingClient={wasConnectingClient} | WasStartingHost={wasStartingHost} | ActiveScene={SceneManager.GetActiveScene().name}");
+        if (SceneManager.GetActiveScene().name == "MainMenu" && (wasConnectingClient || wasStartingHost))
+        {
+            UnregisterNetworkCallbacks();
+            if (nm != null && nm.IsListening)
+            {
+                nm.Shutdown();
+            }
+            _ = RoomManager.CloseCurrentRoomAsync();
+            SetStatus("Lỗi Transport/Relay (OnTransportFailure). Kiểm tra mạng hoặc tường lửa UDP.", Color.red);
+        }
+    }
+
+    private void OnServerStopped(bool isHost)
+    {
+        if (!isHostStartingLobby) return;
+        isHostStartingLobby = false;
+        StopHostLobbyWatchdog();
+        Debug.LogError("[HOST ERROR] OnServerStopped fired trước khi vào được scene Lobby!");
+        UnregisterNetworkCallbacks();
+        _ = RoomManager.CloseCurrentRoomAsync();
+        SetStatus("Host đã bị dừng trước khi vào Lobby (OnServerStopped).", Color.red);
     }
 
     private IEnumerator ClientConnectionTimeoutWatchdog(float timeoutSeconds)
@@ -560,20 +900,40 @@ public class NetworkUI : MonoBehaviour
             timer += Time.unscaledDeltaTime;
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsConnectedClient)
             {
-                // Đã kết nối thành công, NGO SceneManager sẽ tự động load scene Lobby
+                connectionWatchdogCoroutine = null;
                 yield break;
             }
             yield return null;
         }
 
+        connectionWatchdogCoroutine = null;
         if (isConnecting && (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsConnectedClient))
         {
+            ClientConnectStage failedStage = clientConnectStage;
+            clientConnectStage = ClientConnectStage.None;
             isConnecting = false;
-            SetStatus("Kết nối quá thời gian chờ (Timeout). Host có thể đã ngắt kết nối hoặc mạng bị chặn.", Color.red);
+
+            string disconnectReason = NetworkManager.Singleton != null ? NetworkManager.Singleton.DisconnectReason : string.Empty;
+            var transport = NetworkManager.Singleton != null ? NetworkManager.Singleton.GetComponent<UnityTransport>() : null;
+            string protocol = transport != null ? transport.Protocol.ToString() : "unknown";
+            string relayCode = activeClientSession != null ? activeClientSession.relayJoinCode : string.Empty;
+            bool usesRelay = activeClientSession != null && activeClientSession.usesRelay;
+
+            Debug.LogError(
+                $"[CLIENT ERROR] Connection Timeout sau {timeoutSeconds:0}s | Stage={failedStage} | RoomCode={activeTargetRoomCode} | UsesRelay={usesRelay} | RelayJoinCode={relayCode} | TransportProtocol={protocol} | DisconnectReason='{disconnectReason}'");
+
+            string detailMsg = string.IsNullOrEmpty(disconnectReason)
+                ? $"Kết nối quá thời gian chờ tại bước {failedStage} (RelayCode={relayCode}, Protocol={protocol}). Kiểm tra mạng hoặc Host."
+                : $"Kết nối quá thời gian chờ tại bước {failedStage}: {disconnectReason}";
+
+            SetStatus(detailMsg, Color.red);
+
+            UnregisterNetworkCallbacks();
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
             {
                 NetworkManager.Singleton.Shutdown();
             }
+            _ = RoomManager.CloseCurrentRoomAsync();
         }
     }
 
@@ -582,6 +942,15 @@ public class NetworkUI : MonoBehaviour
         if (NetworkManager.Singleton != null && clientId == NetworkManager.Singleton.LocalClientId)
         {
             isConnecting = false;
+            clientConnectStage = ClientConnectStage.Connected;
+            StopConnectionWatchdog();
+
+            if (!NetworkManager.Singleton.IsServer)
+            {
+                Debug.Log($"[CLIENT 9/10] Netcode OnClientConnected fired | LocalClientId={clientId} | IsConnectedClient={NetworkManager.Singleton.IsConnectedClient}");
+                Debug.Log($"[CLIENT 10/10] Đang đồng bộ Scene Lobby từ Host (EnableSceneManagement={NetworkManager.Singleton.NetworkConfig.EnableSceneManagement})...");
+            }
+
             SetStatus("Kết nối thành công! Đang chuyển vào Lobby...", Color.green);
         }
     }
@@ -590,8 +959,33 @@ public class NetworkUI : MonoBehaviour
     {
         if (NetworkManager.Singleton != null && clientId == NetworkManager.Singleton.LocalClientId)
         {
+            bool wasConnecting = isConnecting;
+            ClientConnectStage failedStage = clientConnectStage;
+            clientConnectStage = ClientConnectStage.None;
             isConnecting = false;
-            SetStatus("Mất kết nối hoặc bị ngắt kết nối khỏi Host.", Color.red);
+            StopConnectionWatchdog();
+
+            string disconnectReason = NetworkManager.Singleton.DisconnectReason;
+            Debug.LogWarning(
+                $"[CLIENT ERROR] OnClientDisconnected | ClientId={clientId} | WasConnecting={wasConnecting} | Stage={failedStage} | RoomCode={activeTargetRoomCode} | Reason='{disconnectReason}'");
+
+            if (wasConnecting)
+            {
+                UnregisterNetworkCallbacks();
+                _ = RoomManager.CloseCurrentRoomAsync();
+                string msg = string.IsNullOrEmpty(disconnectReason)
+                    ? $"Không thể hoàn tất kết nối tại bước {failedStage}. Host có thể đã đóng phòng hoặc Relay bị từ chối."
+                    : $"Kết nối bị từ chối ({failedStage}): {disconnectReason}";
+                SetStatus(msg, Color.red);
+            }
+            else
+            {
+                SetStatus(
+                    string.IsNullOrEmpty(disconnectReason)
+                        ? "Mất kết nối hoặc bị ngắt kết nối khỏi Host."
+                        : $"Mất kết nối khỏi Host: {disconnectReason}",
+                    Color.red);
+            }
         }
     }
 }

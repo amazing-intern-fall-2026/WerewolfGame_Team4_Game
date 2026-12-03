@@ -12,12 +12,6 @@ EditorBuildSettings:
     path: Assets/Scenes/Loi/Lobby.unity
     guid: f67708ee099b9304b976103b1271d3c7
   - enabled: 1
-    path: Assets/Scenes/Loi/Game.unity
-    guid: bc9d7f499894961449603660e7b46cca
-  - enabled: 1
-    path: Assets/Scenes/Loi/Result.unity
-    guid: 2b0d30e70374e604591af664c061d10d
-  - enabled: 1
     path: Assets/Scenes/Thuong/OnlineSceneGamePlay.unity
     guid: d47e1fc2a9b047e8b5316d1e9cb6a204
   m_configObjects:

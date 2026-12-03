@@ -4,6 +4,7 @@ using Thuong.Online;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.Scripting;
 
 /// <summary>
 /// Quản lý nhạc nền (BGM) duy nhất xuyên Scene cho toàn bộ game Ma Sói:
@@ -14,6 +15,7 @@ using UnityEngine.SceneManagement;
 /// - Hoàn toàn cục bộ trên từng máy theo Scene và Phase đã đồng bộ từ Server/Host, không gửi âm thanh qua mạng
 ///   và không ảnh hưởng tới SFX hay Voice Chat hiện có.
 /// </summary>
+[Preserve]
 [DisallowMultipleComponent]
 public sealed class WerewolfBgmManager : MonoBehaviour
 {
@@ -74,7 +76,10 @@ public sealed class WerewolfBgmManager : MonoBehaviour
     private int offlineVoteChoice = int.MinValue;
     private Coroutine waitBindCoroutine;
     private bool sceneHooksRegistered;
+    private bool audioConfigHookRegistered;
     private bool allowSceneHooks = true;
+    private float nextPlaybackWatchdogAt;
+    private AudioListener fallbackAudioListener;
 
     // Diagnostic / verification properties (zero-reflection testing support)
     public BgmTrack CurrentTrack => currentTrack;
@@ -85,6 +90,8 @@ public sealed class WerewolfBgmManager : MonoBehaviour
     public AudioClip ActiveClip => bgmSource != null ? bgmSource.clip : null;
     public bool IsLooping => bgmSource != null && bgmSource.loop;
     public int PlayInvocationCount { get; private set; }
+    public int ResumeRecoveryCount { get; private set; }
+    public int AudioConfigResetCount { get; private set; }
     public int BgmAudioSourceCount => GetComponents<AudioSource>().Length;
     public int SfxAudioSourceCount => CountSfxAudioSources();
     public int SfxPlayCount { get; private set; }
@@ -212,6 +219,36 @@ public sealed class WerewolfBgmManager : MonoBehaviour
         {
             StepFade(Time.unscaledDeltaTime);
         }
+
+        if (Application.isPlaying &&
+            allowSceneHooks &&
+            Application.isFocused &&
+            desiredTrack != BgmTrack.None &&
+            fadeStage == FadeStage.Idle &&
+            bgmSource != null &&
+            bgmSource.clip != null &&
+            !bgmSource.isPlaying &&
+            Time.unscaledTime >= nextPlaybackWatchdogAt)
+        {
+            nextPlaybackWatchdogAt = Time.unscaledTime + 0.75f;
+            RecoverAudioPlaybackOnResume("Watchdog");
+        }
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (Application.isPlaying && allowSceneHooks && hasFocus && Instance == this)
+        {
+            RecoverAudioPlaybackOnResume("OnApplicationFocus");
+        }
+    }
+
+    private void OnApplicationPause(bool pauseStatus)
+    {
+        if (Application.isPlaying && allowSceneHooks && !pauseStatus && Instance == this)
+        {
+            RecoverAudioPlaybackOnResume("OnApplicationPause");
+        }
     }
 
     public void InjectClipsForTesting(AudioClip menu, AudioClip night, AudioClip day)
@@ -275,6 +312,9 @@ public sealed class WerewolfBgmManager : MonoBehaviour
             Debug.LogWarning($"[WerewolfBgmManager] Thiếu AudioClip cho SFX {cue}.");
             return false;
         }
+
+        EnsureClipAudioDataLoaded(clip);
+        EnsureActiveAudioListenerAndUnpaused();
 
         float effectiveVolume = Mathf.Clamp01(sfxMasterVolume * GetSfxCueVolumeScale(cue));
         if (effectiveVolume <= 0.0001f)
@@ -418,25 +458,148 @@ public sealed class WerewolfBgmManager : MonoBehaviour
 
     private void RegisterSceneHooks()
     {
-        if (sceneHooksRegistered)
+        if (!sceneHooksRegistered)
         {
-            return;
+            SceneManager.sceneLoaded -= HandleSceneLoaded;
+            SceneManager.sceneLoaded += HandleSceneLoaded;
+            sceneHooksRegistered = true;
         }
 
-        SceneManager.sceneLoaded -= HandleSceneLoaded;
-        SceneManager.sceneLoaded += HandleSceneLoaded;
-        sceneHooksRegistered = true;
+        if (!audioConfigHookRegistered)
+        {
+            AudioSettings.OnAudioConfigurationChanged -= HandleAudioConfigurationChanged;
+            AudioSettings.OnAudioConfigurationChanged += HandleAudioConfigurationChanged;
+            audioConfigHookRegistered = true;
+        }
     }
 
     private void UnregisterSceneHooks()
     {
-        if (!sceneHooksRegistered)
+        if (sceneHooksRegistered)
+        {
+            SceneManager.sceneLoaded -= HandleSceneLoaded;
+            sceneHooksRegistered = false;
+        }
+
+        if (audioConfigHookRegistered)
+        {
+            AudioSettings.OnAudioConfigurationChanged -= HandleAudioConfigurationChanged;
+            audioConfigHookRegistered = false;
+        }
+    }
+
+    private void HandleAudioConfigurationChanged(bool deviceWasChanged)
+    {
+        if (this == null || Instance != this)
         {
             return;
         }
 
-        SceneManager.sceneLoaded -= HandleSceneLoaded;
-        sceneHooksRegistered = false;
+        AudioConfigResetCount++;
+        RecoverAudioPlaybackOnResume(deviceWasChanged ? "AudioDeviceChanged" : "AudioReset");
+    }
+
+    public void RecoverAudioPlaybackOnResumeForTesting(string reason = "Test")
+    {
+        RecoverAudioPlaybackOnResume(reason);
+    }
+
+    private void RecoverAudioPlaybackOnResume(string reason)
+    {
+        EnsureSingleAudioSource();
+        EnsureSfxAudioSource();
+        EnsureClipsLoaded();
+        EnsureSfxClipsLoaded();
+        EnsureActiveAudioListenerAndUnpaused();
+
+        if (desiredTrack == BgmTrack.None)
+        {
+            return;
+        }
+
+        AudioClip clip = GetClipForTrack(desiredTrack);
+        if (clip == null)
+        {
+            return;
+        }
+
+        EnsureClipAudioDataLoaded(clip);
+
+        if (bgmSource != null)
+        {
+            if (bgmSource.clip != clip)
+            {
+                bgmSource.clip = clip;
+            }
+            bgmSource.loop = true;
+            bgmSource.mute = false;
+
+            if (!bgmSource.isPlaying)
+            {
+                bgmSource.Play();
+                ResumeRecoveryCount++;
+                Debug.Log($"[WerewolfBgmManager] Phục hồi BGM ({desiredTrack}) sau sự kiện {reason}.");
+            }
+
+            if (fadeStage == FadeStage.Idle)
+            {
+                bgmSource.volume = TargetVolume;
+            }
+        }
+    }
+
+    private static void EnsureClipAudioDataLoaded(AudioClip clip)
+    {
+        if (clip != null && clip.loadState == AudioDataLoadState.Unloaded)
+        {
+            clip.LoadAudioData();
+        }
+    }
+
+    private void EnsureActiveAudioListenerAndUnpaused()
+    {
+        if (!Application.isPlaying)
+        {
+            return;
+        }
+
+        if (AudioListener.pause)
+        {
+            AudioListener.pause = false;
+        }
+
+        if (AudioListener.volume <= 0.0001f)
+        {
+            AudioListener.volume = 1f;
+        }
+
+        AudioListener[] listeners = FindObjectsByType<AudioListener>(FindObjectsSortMode.None);
+        bool hasOtherActiveListener = false;
+        for (int i = 0; i < listeners.Length; i++)
+        {
+            AudioListener candidate = listeners[i];
+            if (candidate != null && candidate != fallbackAudioListener && candidate.enabled && candidate.gameObject.activeInHierarchy)
+            {
+                hasOtherActiveListener = true;
+                break;
+            }
+        }
+
+        if (hasOtherActiveListener)
+        {
+            if (fallbackAudioListener != null)
+            {
+                Destroy(fallbackAudioListener);
+                fallbackAudioListener = null;
+            }
+            return;
+        }
+
+        if (fallbackAudioListener == null && allowSceneHooks)
+        {
+            fallbackAudioListener = gameObject.AddComponent<AudioListener>();
+            Debug.LogWarning("[WerewolfBgmManager] Không tìm thấy AudioListener đang bật trong Scene — đã bật AudioListener dự phòng.");
+        }
     }
 
     private void HandleSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -453,6 +616,10 @@ public sealed class WerewolfBgmManager : MonoBehaviour
     {
         lastSceneName = sceneName ?? string.Empty;
         activeSceneKind = ClassifyScene(lastSceneName);
+        if (bindLiveSceneObjects)
+        {
+            EnsureActiveAudioListenerAndUnpaused();
+        }
 
         UnbindPhaseSources();
         if (waitBindCoroutine != null)
@@ -841,17 +1008,17 @@ public sealed class WerewolfBgmManager : MonoBehaviour
             return;
         }
 
+        EnsureClipAudioDataLoaded(nextClip);
+        EnsureActiveAudioListenerAndUnpaused();
+
         bgmSource.clip = nextClip;
         bgmSource.loop = true;
-        bgmSource.volume = 0f;
+        bgmSource.mute = false;
+        bgmSource.volume = (fadeInDuration > 0f && TargetVolume > 0f) ? Mathf.Min(0.02f, TargetVolume) : TargetVolume;
         bgmSource.Play();
         PlayInvocationCount++;
         currentTrack = desiredTrack;
         fadeStage = fadeInDuration > 0f ? FadeStage.FadingIn : FadeStage.Idle;
-        if (fadeStage == FadeStage.Idle)
-        {
-            bgmSource.volume = TargetVolume;
-        }
     }
 
     private void StepFade(float deltaTime)
@@ -914,10 +1081,14 @@ public sealed class WerewolfBgmManager : MonoBehaviour
 
         bgmSource.playOnAwake = false;
         bgmSource.loop = true;
+        bgmSource.mute = false;
         bgmSource.spatialBlend = 0f;
         bgmSource.dopplerLevel = 0f;
         bgmSource.priority = 64;
         bgmSource.ignoreListenerPause = false;
+        bgmSource.bypassEffects = false;
+        bgmSource.bypassListenerEffects = false;
+        bgmSource.bypassReverbZones = false;
     }
 
     private void EnsureClipsLoaded()
@@ -953,6 +1124,10 @@ public sealed class WerewolfBgmManager : MonoBehaviour
             dayClip = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(WerewolfBgmCatalog.DayAssetPath);
         }
 #endif
+
+        EnsureClipAudioDataLoaded(menuAndLobbyClip);
+        EnsureClipAudioDataLoaded(nightClip);
+        EnsureClipAudioDataLoaded(dayClip);
     }
 
     private const string SfxChildName = "SfxAudioSource";
@@ -1017,10 +1192,15 @@ public sealed class WerewolfBgmManager : MonoBehaviour
 
         sfxSource.playOnAwake = false;
         sfxSource.loop = false;
+        sfxSource.mute = false;
+        sfxSource.volume = 1f;
         sfxSource.spatialBlend = 0f;
         sfxSource.dopplerLevel = 0f;
         sfxSource.priority = 128;
         sfxSource.ignoreListenerPause = false;
+        sfxSource.bypassEffects = false;
+        sfxSource.bypassListenerEffects = false;
+        sfxSource.bypassReverbZones = false;
     }
 
     private void EnsureSfxClipsLoaded()
@@ -1070,5 +1250,11 @@ public sealed class WerewolfBgmManager : MonoBehaviour
             roleConfigConfirmClip = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(WerewolfSfxCatalog.RoleConfigConfirmAssetPath);
         }
 #endif
+
+        EnsureClipAudioDataLoaded(voteConfirmedClip);
+        EnsureClipAudioDataLoaded(matchWinClip);
+        EnsureClipAudioDataLoaded(matchLossClip);
+        EnsureClipAudioDataLoaded(roleConfigStepClip);
+        EnsureClipAudioDataLoaded(roleConfigConfirmClip);
     }
 }

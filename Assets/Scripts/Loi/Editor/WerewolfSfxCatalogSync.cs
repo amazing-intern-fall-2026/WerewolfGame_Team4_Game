@@ -38,6 +38,12 @@ public static class WerewolfSfxCatalogSync
 
     public static WerewolfSfxCatalog EnsureCatalogAsset(bool saveImmediately = true)
     {
+        EnsureMobileSfxImportSettings(WerewolfSfxCatalog.VoteConfirmedAssetPath, saveImmediately);
+        EnsureMobileSfxImportSettings(WerewolfSfxCatalog.MatchWinAssetPath, saveImmediately);
+        EnsureMobileSfxImportSettings(WerewolfSfxCatalog.MatchLossAssetPath, saveImmediately);
+        EnsureMobileSfxImportSettings(WerewolfSfxCatalog.RoleConfigStepAssetPath, saveImmediately);
+        EnsureMobileSfxImportSettings(WerewolfSfxCatalog.RoleConfigConfirmAssetPath, saveImmediately);
+
         AudioClip voteClip = AssetDatabase.LoadAssetAtPath<AudioClip>(WerewolfSfxCatalog.VoteConfirmedAssetPath);
         AudioClip winClip = AssetDatabase.LoadAssetAtPath<AudioClip>(WerewolfSfxCatalog.MatchWinAssetPath);
         AudioClip lossClip = AssetDatabase.LoadAssetAtPath<AudioClip>(WerewolfSfxCatalog.MatchLossAssetPath);
@@ -77,5 +83,17 @@ public static class WerewolfSfxCatalogSync
         }
 
         return catalog;
+    }
+
+    public static void EnsureMobileSfxImportSettings(string assetPath, bool saveImmediately = false)
+    {
+        WerewolfBgmCatalogSync.EnsureMobileAudioImportSettings(
+            assetPath,
+            AudioClipLoadType.DecompressOnLoad,
+            AudioCompressionFormat.Vorbis,
+            0.85f,
+            AudioSampleRateSetting.PreserveSampleRate,
+            preloadAudioData: true,
+            saveImmediately: saveImmediately);
     }
 }
