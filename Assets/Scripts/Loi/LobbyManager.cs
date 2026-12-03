@@ -177,9 +177,13 @@ public class LobbyManager : NetworkBehaviour
 
         ulong localId = NetworkManager.Singleton.LocalClientId;
         string defaultName = "Player " + (localId + 1);
-        string previousName = Thuong.Online.ThuongMainFlow.PlayerName(localId);
+        bool returningFromThuong = Thuong.Online.ThuongMainFlow.BelongsTo(NetworkManager.Singleton);
+        string previousName = returningFromThuong ? Thuong.Online.ThuongMainFlow.PlayerName(localId) : string.Empty;
         if (!string.IsNullOrWhiteSpace(previousName)) defaultName = previousName;
-        else if (AuthManager.Instance.IsSignedIn) defaultName = AuthManager.Instance.CurrentUsername;
+        else if (AuthManager.Instance != null && AuthManager.Instance.IsSignedIn && !string.IsNullOrWhiteSpace(AuthManager.Instance.CurrentUsername))
+        {
+            defaultName = AuthManager.Instance.CurrentUsername;
+        }
 
         if (playerNameInput != null)
         {
@@ -542,17 +546,25 @@ public class LobbyManager : NetworkBehaviour
         }
 
         int count = players != null ? players.Count : 0;
-        string text = $"PLAYERS ({count})\n\n";
-
+        var orderedPlayers = new List<PlayerLobbyData>(count);
         for (int i = 0; i < count; i++)
         {
-            PlayerLobbyData player = players[i];
+            orderedPlayers.Add(players[i]);
+        }
+        orderedPlayers.Sort((a, b) => a.ClientId.CompareTo(b.ClientId));
+
+        string text = $"PLAYERS ({count})\n\n";
+
+        for (int i = 0; i < orderedPlayers.Count; i++)
+        {
+            PlayerLobbyData player = orderedPlayers[i];
+            int seatNumber = i + 1;
 
             string playerName;
 
             if (player.PlayerName.Length == 0)
             {
-                playerName = "Player " + (player.ClientId + 1);
+                playerName = "Player " + seatNumber;
             }
             else
             {
@@ -561,11 +573,11 @@ public class LobbyManager : NetworkBehaviour
 
             text +=
                 "Player "
-                + (player.ClientId + 1)
+                + seatNumber
                 + " - "
                 + playerName;
 
-            if (i < count - 1)
+            if (i < orderedPlayers.Count - 1)
                 text += "\n";
         }
 
@@ -733,6 +745,7 @@ public class LobbyManager : NetworkBehaviour
         }
         var snapshot = new PlayerLobbyData[players.Count];
         for (int i = 0; i < snapshot.Length; i++) snapshot[i] = players[i];
+        Array.Sort(snapshot, (a, b) => a.ClientId.CompareTo(b.ClientId));
         loadingGameplay = true;
         UpdateStartButton();
         PrepareThuongGameplayClientRpc(snapshot, roomCodeNetwork.Value);

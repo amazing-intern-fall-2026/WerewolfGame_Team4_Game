@@ -28,8 +28,8 @@ public class NetworkUI : MonoBehaviour
     }
 
     private const ushort RelayDisconnectTimeoutMs = 15000;
-    private const ushort RelayHeartbeatTimeoutMs = 1000;
-    private const int RelayConnectTimeoutMs = 1000;
+    private const ushort RelayHeartbeatTimeoutMs = 750;
+    private const int RelayConnectTimeoutMs = 500;
     private const int RelayMaxConnectAttempts = 30;
     private const float ClientConnectTimeoutSeconds = 18f;
 
@@ -435,7 +435,8 @@ public class NetworkUI : MonoBehaviour
                 return;
             }
 
-            // Đồng bộ ConnectionApproval & ConnectionData giữa Host và Client
+            // Đồng bộ ConnectionApproval & ConnectionData giữa Host và Client (xóa cache tên cũ nếu còn sót)
+            ThuongMainFlow.Clear();
             ThuongMainFlow.PrepareLobbyNetwork(NetworkManager.Singleton);
 
             // Đăng ký callback trước khi StartHost
@@ -659,6 +660,7 @@ public class NetworkUI : MonoBehaviour
                 return;
             }
 
+            ThuongMainFlow.Clear();
             ThuongMainFlow.PrepareLobbyNetwork(NetworkManager.Singleton);
             ConfigureTransportTimeouts(transport);
 

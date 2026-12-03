@@ -7,6 +7,9 @@ using Unity.Services.Authentication;
 using Unity.Services.Core;
 using Unity.Services.Vivox;
 using UnityEngine;
+#if UNITY_ANDROID
+using UnityEngine.Android;
+#endif
 
 public class NetworkVoiceManager : MonoBehaviour
 {
@@ -82,6 +85,9 @@ public class NetworkVoiceManager : MonoBehaviour
     private string _targetJoiningChannelName;
     private bool _isApplicationQuitting;
     private bool _vivoxParticipantEventsHooked;
+    private bool _micPermissionPromptedThisSession;
+    private bool _isRequestingMicPermission;
+    private Task<bool> _ongoingPermissionTask;
     private readonly Dictionary<VivoxParticipant, Action> _participantSpeechHandlers = new Dictionary<VivoxParticipant, Action>();
     private readonly Dictionary<string, bool> _participantSpeakingStates = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
@@ -322,6 +328,10 @@ public class NetworkVoiceManager : MonoBehaviour
 
             if (VivoxService.Instance.InitializationState != VivoxInitializationState.Initialized)
             {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Yêu cầu quyền Microphone trước khi Vivox mở audio capture stream trên Android
+                await EnsureAndroidMicrophonePermissionAsync(forcePrompt: false);
+#endif
                 Debug.Log("[VOICE] Đang khởi tạo Vivox SDK (InitializeAsync)...");
                 var vivoxOptions = new VivoxConfigurationOptions
                 {
@@ -361,6 +371,7 @@ public class NetworkVoiceManager : MonoBehaviour
                 }
                 HookVivoxParticipantEvents();
                 ConfigureAndroidAudioRoutingForVoice(IsInLobbyVoice);
+                await EnsureVivoxInputDeviceReadyAsync();
                 Debug.Log($"[VOICE] Đã thiết lập trạng thái mute ban đầu cho Vivox: MicMuted={_isMicrophoneMuted}, OutputMuted={_isOutputMuted}");
             }
 
@@ -467,6 +478,7 @@ public class NetworkVoiceManager : MonoBehaviour
             SetMicrophoneMuted(_isMicrophoneMuted);
             ApplyOutputMute();
             ConfigureAndroidAudioRoutingForVoice(true);
+            _ = EnsureVivoxInputDeviceReadyAsync();
 
             Debug.Log($"VOICE | Đã tham gia thành công kênh thoại: {channelName}. MicMuted={IsMicrophoneMuted}, OutputMuted={IsOutputMuted}");
         }
@@ -707,6 +719,174 @@ public class NetworkVoiceManager : MonoBehaviour
     // ĐIỀU KHIỂN MICROPHONE (INPUT)
     // =========================================================
 
+    public static bool HasAndroidMicrophonePermission()
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        return Permission.HasUserAuthorizedPermission(Permission.Microphone);
+#else
+        return true;
+#endif
+    }
+
+    private Task<bool> EnsureAndroidMicrophonePermissionAsync(bool forcePrompt)
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (Permission.HasUserAuthorizedPermission(Permission.Microphone))
+        {
+            return Task.FromResult(true);
+        }
+
+        if (_ongoingPermissionTask != null && !_ongoingPermissionTask.IsCompleted)
+        {
+            return _ongoingPermissionTask;
+        }
+
+        if (!forcePrompt && _micPermissionPromptedThisSession)
+        {
+            return Task.FromResult(false);
+        }
+
+        _micPermissionPromptedThisSession = true;
+        _isRequestingMicPermission = true;
+        var tcs = new TaskCompletionSource<bool>();
+        var callbacks = new PermissionCallbacks();
+        callbacks.PermissionGranted += _ =>
+        {
+            _isRequestingMicPermission = false;
+            tcs.TrySetResult(true);
+        };
+        callbacks.PermissionDenied += _ =>
+        {
+            _isRequestingMicPermission = false;
+            tcs.TrySetResult(false);
+        };
+        callbacks.PermissionDeniedAndDontAskAgain += _ =>
+        {
+            _isRequestingMicPermission = false;
+            tcs.TrySetResult(false);
+        };
+
+        try
+        {
+            Debug.Log("[VOICE] Đang xin quyền RECORD_AUDIO (Microphone) trên Android...");
+            Permission.RequestUserPermission(Permission.Microphone, callbacks);
+        }
+        catch (Exception ex)
+        {
+            _isRequestingMicPermission = false;
+            Debug.LogWarning($"[VOICE] Không thể hiển thị hộp thoại xin quyền Microphone: {ex.Message}");
+            tcs.TrySetResult(false);
+        }
+
+        _ongoingPermissionTask = CompletePermissionWithTimeoutAsync(tcs);
+        return _ongoingPermissionTask;
+#else
+        return Task.FromResult(true);
+#endif
+    }
+
+    private static async Task<bool> CompletePermissionWithTimeoutAsync(TaskCompletionSource<bool> tcs)
+    {
+        Task finished = await Task.WhenAny(tcs.Task, Task.Delay(15000));
+        if (finished == tcs.Task)
+        {
+            return await tcs.Task;
+        }
+#if UNITY_ANDROID && !UNITY_EDITOR
+        return Permission.HasUserAuthorizedPermission(Permission.Microphone);
+#else
+        return true;
+#endif
+    }
+
+    private async Task EnsureVivoxInputDeviceReadyAsync()
+    {
+        if (!IsInitialized || VivoxService.Instance == null || VivoxService.Instance.InitializationState != VivoxInitializationState.Initialized)
+        {
+            return;
+        }
+
+        if (!HasAndroidMicrophonePermission())
+        {
+            return;
+        }
+
+        try
+        {
+            if (VivoxService.Instance.InputDeviceVolume < 0)
+            {
+                VivoxService.Instance.SetInputDeviceVolume(0);
+            }
+
+            var available = VivoxService.Instance.AvailableInputDevices;
+            if (available == null || available.Count == 0)
+            {
+                return;
+            }
+
+            var effective = VivoxService.Instance.EffectiveInputDevice;
+            var active = VivoxService.Instance.ActiveInputDevice;
+            if (effective == null || active == null)
+            {
+                VivoxInputDevice preferred = available[0];
+                for (int i = 0; i < available.Count; i++)
+                {
+                    var dev = available[i];
+                    if (dev != null && !string.IsNullOrEmpty(dev.DeviceName) &&
+                        dev.DeviceName.IndexOf("default", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        preferred = dev;
+                        break;
+                    }
+                }
+                if (preferred != null)
+                {
+                    await VivoxService.Instance.SetActiveInputDeviceAsync(preferred);
+                    Debug.Log($"[VOICE] Đã chọn thiết bị thu âm mặc định cho Vivox: '{preferred.DeviceName}'");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning($"[VOICE] Không thể cấu hình thiết bị Input Vivox: {ex.Message}");
+        }
+    }
+
+    private async void RequestPermissionAndUnmuteAsync()
+    {
+        if (_isRequestingMicPermission)
+        {
+            if (_ongoingPermissionTask != null)
+            {
+                bool grantedExisting = await _ongoingPermissionTask;
+                if (grantedExisting && this != null && !_isApplicationQuitting && GameplayCanTransmit)
+                {
+                    await EnsureVivoxInputDeviceReadyAsync();
+                    SetMicrophoneMuted(false);
+                }
+            }
+            return;
+        }
+
+        bool granted = await EnsureAndroidMicrophonePermissionAsync(forcePrompt: true);
+        if (this == null || _isApplicationQuitting) return;
+
+        if (granted)
+        {
+            await EnsureVivoxInputDeviceReadyAsync();
+            ConfigureAndroidAudioRoutingForVoice(IsInLobbyVoice);
+            if (GameplayCanTransmit)
+            {
+                SetMicrophoneMuted(false);
+            }
+        }
+        else
+        {
+            Debug.LogWarning("[VOICE] Người dùng chưa cấp quyền Microphone trên Android -> giữ Micro TẮT.");
+            SetMicrophoneMuted(true);
+        }
+    }
+
     public void ToggleMicrophone()
     {
         SetMicrophoneMuted(!IsMicrophoneMuted);
@@ -715,6 +895,19 @@ public class NetworkVoiceManager : MonoBehaviour
     public void SetMicrophoneMuted(bool muted)
     {
         muted |= !GameplayCanTransmit;
+
+        if (!muted && !HasAndroidMicrophonePermission())
+        {
+            _isMicrophoneMuted = true;
+            if (IsInitialized && VivoxService.Instance != null && VivoxService.Instance.InitializationState == VivoxInitializationState.Initialized)
+            {
+                VivoxService.Instance.MuteInputDevice();
+            }
+            OnMicrophoneMuteChanged?.Invoke(true);
+            RequestPermissionAndUnmuteAsync();
+            return;
+        }
+
         _isMicrophoneMuted = muted;
 
         if (IsInitialized && VivoxService.Instance != null && VivoxService.Instance.InitializationState == VivoxInitializationState.Initialized)
@@ -726,6 +919,11 @@ public class NetworkVoiceManager : MonoBehaviour
             else
             {
                 VivoxService.Instance.UnmuteInputDevice();
+                if (VivoxService.Instance.InputDeviceVolume < 0)
+                {
+                    VivoxService.Instance.SetInputDeviceVolume(0);
+                }
+                ConfigureAndroidAudioRoutingForVoice(IsInLobbyVoice);
             }
         }
 

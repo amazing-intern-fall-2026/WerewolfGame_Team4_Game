@@ -32,6 +32,7 @@ public static class RoomManager
     public static Allocation CurrentHostAllocation { get; private set; }
     public static JoinAllocation CurrentClientJoinAllocation { get; private set; }
     private static CancellationTokenSource heartbeatCts;
+    private static string cachedRelayRegion;
 
     private static readonly string SharedRegistryFilePath = Path.Combine(Path.GetTempPath(), "Werewolf_LocalLobbies.json");
     private static readonly object FileLock = new object();
@@ -195,13 +196,26 @@ public static class RoomManager
     public static async Task<RoomSessionData> CreateRoomSessionAsync(int maxPlayers = DEFAULT_MAX_PLAYERS)
     {
         // 0. Nếu đang còn giữ Lobby cũ, đóng sạch sẽ trước khi tạo mới để tránh lỗi "Player already in lobby"
-        if (!string.IsNullOrEmpty(CurrentLobbyId) || !string.IsNullOrEmpty(CurrentRoomCode) || CurrentHostAllocation != null || CurrentClientJoinAllocation != null)
+        if (!string.IsNullOrEmpty(CurrentLobbyId))
         {
             await CloseCurrentRoomAsync();
         }
+        else
+        {
+            StopHeartbeat();
+            CurrentRoomCode = null;
+            CurrentVoiceChannelId = null;
+            IsHostOfCurrentRoom = false;
+            CurrentHostAllocation = null;
+            CurrentClientJoinAllocation = null;
+        }
+
+        bool servicesInitialized = UnityServices.State == ServicesInitializationState.Initialized;
+        bool isSignedIn = servicesInitialized && AuthenticationService.Instance != null && AuthenticationService.Instance.IsSignedIn;
 
         string roomCode = GenerateRoomCode();
-        ushort hostPort = GetAvailableUdpPort(BASE_PORT);
+        // Chế độ Relay không cần bind cổng local UDP 7777..7877, tránh quét socket gây trễ
+        ushort hostPort = (servicesInitialized && isSignedIn) ? BASE_PORT : GetAvailableUdpPort(BASE_PORT);
         string sessionId = "sess-" + roomCode + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
         string voiceChannel = "ww-" + roomCode + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
 
@@ -226,9 +240,6 @@ public static class RoomManager
         IsHostOfCurrentRoom = true;
         CurrentHostAllocation = null;
         CurrentClientJoinAllocation = null;
-
-        bool servicesInitialized = UnityServices.State == ServicesInitializationState.Initialized;
-        bool isSignedIn = servicesInitialized && AuthenticationService.Instance != null && AuthenticationService.Instance.IsSignedIn;
 
         Debug.Log($"[HOST 1/7] Unity Services initialized = {servicesInitialized} (State={UnityServices.State})");
         Debug.Log($"[HOST 2/7] Authentication status = {(isSignedIn ? "Success" : "NotSignedIn")} | PlayerId={(isSignedIn ? AuthenticationService.Instance.PlayerId : "none")}");
@@ -257,10 +268,30 @@ public static class RoomManager
         try
         {
             int maxRelayConnections = Mathf.Max(1, maxPlayers - 1);
-            Allocation allocation = await RelayService.Instance.CreateAllocationAsync(maxRelayConnections);
+            Allocation allocation = null;
+            if (!string.IsNullOrEmpty(cachedRelayRegion))
+            {
+                try
+                {
+                    allocation = await RelayService.Instance.CreateAllocationAsync(maxRelayConnections, cachedRelayRegion);
+                }
+                catch (Exception regionEx)
+                {
+                    Debug.LogWarning($"[HOST] Region cache '{cachedRelayRegion}' thất bại ({regionEx.Message}), tự động chọn lại region tối ưu...");
+                    cachedRelayRegion = null;
+                }
+            }
+            if (allocation == null)
+            {
+                allocation = await RelayService.Instance.CreateAllocationAsync(maxRelayConnections);
+            }
             if (allocation == null)
             {
                 throw new InvalidOperationException("RelayService.CreateAllocationAsync trả về null.");
+            }
+            if (!string.IsNullOrEmpty(allocation.Region))
+            {
+                cachedRelayRegion = allocation.Region;
             }
 
             Debug.Log($"[HOST 3/7] Relay Allocation created | AllocationId={allocation.AllocationId} | Region={allocation.Region} | MaxConnections={maxRelayConnections}");
@@ -462,7 +493,7 @@ public static class RoomManager
 
                 if (attempt < maxAttempts)
                 {
-                    int delayMs = 800 + (attempt * 400);
+                    int delayMs = 350 * attempt;
                     await Task.Delay(delayMs);
                 }
             }
@@ -585,6 +616,10 @@ public static class RoomManager
             if (joinAllocation == null)
             {
                 throw new InvalidOperationException("RelayService.JoinAllocationAsync trả về null.");
+            }
+            if (!string.IsNullOrEmpty(joinAllocation.Region))
+            {
+                cachedRelayRegion = joinAllocation.Region;
             }
             CurrentClientJoinAllocation = joinAllocation;
             Debug.Log($"[CLIENT 6/10] Relay Join Allocation success | AllocationId={joinAllocation.AllocationId} | Region={joinAllocation.Region}");
