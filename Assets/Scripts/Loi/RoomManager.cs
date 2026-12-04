@@ -34,6 +34,11 @@ public static class RoomManager
     private static CancellationTokenSource heartbeatCts;
     private static string cachedRelayRegion;
 
+    public static void InvalidateCachedRelayRegion()
+    {
+        cachedRelayRegion = null;
+    }
+
     private static readonly string SharedRegistryFilePath = Path.Combine(Path.GetTempPath(), "Werewolf_LocalLobbies.json");
     private static readonly object FileLock = new object();
 
@@ -193,7 +198,12 @@ public static class RoomManager
         return sessionData;
     }
 
-    public static async Task<RoomSessionData> CreateRoomSessionAsync(int maxPlayers = DEFAULT_MAX_PLAYERS)
+    public static Task<RoomSessionData> CreateRoomSessionAsync(int maxPlayers = DEFAULT_MAX_PLAYERS)
+    {
+        return CreateRoomSessionAsync(maxPlayers, deferLobbyPublish: false);
+    }
+
+    public static async Task<RoomSessionData> CreateRoomSessionAsync(int maxPlayers, bool deferLobbyPublish)
     {
         // 0. Nếu đang còn giữ Lobby cũ, đóng sạch sẽ trước khi tạo mới để tránh lỗi "Player already in lobby"
         if (!string.IsNullOrEmpty(CurrentLobbyId))
@@ -320,6 +330,31 @@ public static class RoomManager
             return sessionData;
         }
 
+        if (deferLobbyPublish)
+        {
+            return sessionData;
+        }
+
+        return await PublishLobbyForSessionAsync(sessionData);
+    }
+
+    /// <summary>
+    /// Đăng Lobby lên UGS sau khi Host đã cấu hình Transport và gọi StartHost()
+    /// để UnityTransport kịp bind DTLS Relay trước khi Client thấy RoomCode/RelayJoinCode.
+    /// </summary>
+    public static async Task<RoomSessionData> PublishLobbyForSessionAsync(RoomSessionData sessionData)
+    {
+        if (sessionData == null || sessionData.isClosed)
+        {
+            return sessionData;
+        }
+
+        if (!sessionData.usesRelay)
+        {
+            RegisterRoomInLocalRegistry(sessionData);
+            return sessionData;
+        }
+
         // BƯỚC 5: Tạo Unity Lobby chứa RoomCode và RelayJoinCode đã tạo
         try
         {
@@ -328,20 +363,20 @@ public static class RoomManager
                 IsPrivate = false,
                 Data = new Dictionary<string, DataObject>
                 {
-                    { "RoomCode", new DataObject(DataObject.VisibilityOptions.Public, roomCode, DataObject.IndexOptions.S1) },
-                    { "VoiceChannelId", new DataObject(DataObject.VisibilityOptions.Public, voiceChannel) },
-                    { "HostPort", new DataObject(DataObject.VisibilityOptions.Public, hostPort.ToString()) },
+                    { "RoomCode", new DataObject(DataObject.VisibilityOptions.Public, sessionData.roomCode, DataObject.IndexOptions.S1) },
+                    { "VoiceChannelId", new DataObject(DataObject.VisibilityOptions.Public, sessionData.voiceChannelId) },
+                    { "HostPort", new DataObject(DataObject.VisibilityOptions.Public, sessionData.hostPort.ToString()) },
                     { "RelayJoinCode", new DataObject(DataObject.VisibilityOptions.Public, sessionData.relayJoinCode) },
                     { "RelayProtocol", new DataObject(DataObject.VisibilityOptions.Public, sessionData.relayProtocol) }
                 }
             };
 
-            Lobby lobby = await LobbyService.Instance.CreateLobbyAsync("Werewolf_" + roomCode, maxPlayers, options);
+            Lobby lobby = await LobbyService.Instance.CreateLobbyAsync("Werewolf_" + sessionData.roomCode, sessionData.maxPlayers, options);
             CurrentLobbyId = lobby.Id;
             sessionData.sessionId = lobby.Id;
 
             string dataKeys = options.Data != null ? string.Join(", ", options.Data.Keys) : "none";
-            Debug.Log($"[HOST 5/7] Lobby created | LobbyId={lobby.Id} | RoomCode={roomCode} | RelayJoinCode={sessionData.relayJoinCode} | Keys=[{dataKeys}]");
+            Debug.Log($"[HOST 5/7] Lobby created | LobbyId={lobby.Id} | RoomCode={sessionData.roomCode} | RelayJoinCode={sessionData.relayJoinCode} | Keys=[{dataKeys}]");
 
             StartHeartbeat(lobby.Id);
         }
@@ -628,11 +663,17 @@ public static class RoomManager
         {
             Debug.LogError($"[CLIENT ERROR] Thất bại bước RelayJoinAllocation (RelayJoinCode={relayCode}): {relayJoinEx}");
             await CloseCurrentRoomAsync();
+            bool notFound = relayJoinEx.Message != null &&
+                (relayJoinEx.Message.IndexOf("join code not found", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 relayJoinEx.Message.IndexOf("Not Found", StringComparison.OrdinalIgnoreCase) >= 0);
+            string friendlyMsg = notFound
+                ? $"Phòng '{roomCode}' có Relay đã hết hạn hoặc Host bị mất kết nối Relay (JoinCode={relayCode}). Hãy bảo Host tạo phòng mới!"
+                : $"Không thể kết nối Relay cho phòng '{roomCode}' (JoinCode={relayCode}): {relayJoinEx.Message}";
             return new RoomLookupResult
             {
                 success = false,
                 failedStage = "RelayJoinAllocation",
-                errorMessage = $"Không thể kết nối Relay cho phòng '{roomCode}' (JoinCode={relayCode}): {relayJoinEx.Message}"
+                errorMessage = friendlyMsg
             };
         }
 
