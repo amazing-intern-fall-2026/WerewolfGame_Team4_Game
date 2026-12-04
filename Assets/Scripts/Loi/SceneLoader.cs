@@ -10,6 +10,7 @@ public class SceneLoader : MonoBehaviour
     public static SceneLoader Instance;
 
     private bool isLeaving = false;
+    public bool IsLeaving => isLeaving;
 
     private void Awake()
     {

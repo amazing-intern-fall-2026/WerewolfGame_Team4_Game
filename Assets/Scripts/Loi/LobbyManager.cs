@@ -68,6 +68,7 @@ public class LobbyManager : NetworkBehaviour
 
     private void OnDestroy()
     {
+        UnregisterHostFailureCallbacks();
         if (Instance == this)
             Instance = null;
     }
@@ -130,6 +131,13 @@ public class LobbyManager : NetworkBehaviour
         {
             NetworkManager.Singleton.OnClientDisconnectCallback -= OnClientDisconnected;
             NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnected;
+            if (IsServer)
+            {
+                NetworkManager.Singleton.OnTransportFailure -= OnHostTransportFailure;
+                NetworkManager.Singleton.OnTransportFailure += OnHostTransportFailure;
+                NetworkManager.Singleton.OnServerStopped -= OnHostServerStopped;
+                NetworkManager.Singleton.OnServerStopped += OnHostServerStopped;
+            }
         }
 
         EnsureRoomCodeUI();
@@ -152,6 +160,7 @@ public class LobbyManager : NetworkBehaviour
     }
 
     private float autoSyncTimer = 0f;
+    private bool isHandlingHostTransportFailure = false;
 
     private void Update()
     {
@@ -200,10 +209,57 @@ public class LobbyManager : NetworkBehaviour
         voiceChannelId.OnValueChanged -= OnVoiceChannelIdChanged;
         players.OnListChanged -= OnPlayerListChanged;
 
+        UnregisterHostFailureCallbacks();
         if (NetworkManager.Singleton != null)
         {
             NetworkManager.OnClientConnectedCallback -= OnClientConnected;
             NetworkManager.OnClientDisconnectCallback -= OnClientDisconnected;
+        }
+    }
+
+    private void UnregisterHostFailureCallbacks()
+    {
+        if (NetworkManager.Singleton != null)
+        {
+            NetworkManager.Singleton.OnTransportFailure -= OnHostTransportFailure;
+            NetworkManager.Singleton.OnServerStopped -= OnHostServerStopped;
+        }
+    }
+
+    private void OnHostTransportFailure()
+    {
+        HandleUnexpectedHostTransportLoss("OnTransportFailure (Relay Allocation/DTLS bị ngắt)");
+    }
+
+    private void OnHostServerStopped(bool _)
+    {
+        HandleUnexpectedHostTransportLoss("OnServerStopped (Host dừng bất ngờ trong Lobby)");
+    }
+
+    private void HandleUnexpectedHostTransportLoss(string reason)
+    {
+        if (!IsServer || loadingGameplay || isHandlingHostTransportFailure)
+            return;
+
+        if (SceneLoader.Instance != null && SceneLoader.Instance.IsLeaving)
+            return;
+
+        isHandlingHostTransportFailure = true;
+        Debug.LogError($"[LOBBY HOST ERROR] {reason} -> Đóng UGS Lobby ngay lập tức để tránh phòng ma và quay về MainMenu.");
+        SceneLoader.DisconnectNoticeMessage = "Kết nối Relay của phòng bị gián đoạn (Allocation hết hạn hoặc mất mạng). Vui lòng tạo lại phòng.";
+
+        if (SceneLoader.Instance != null)
+        {
+            SceneLoader.Instance.LeaveRoomToMainMenu();
+        }
+        else
+        {
+            _ = RoomManager.CloseCurrentRoomAsync();
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+            {
+                NetworkManager.Singleton.Shutdown();
+            }
+            SceneManager.LoadScene("MainMenu");
         }
     }
 
