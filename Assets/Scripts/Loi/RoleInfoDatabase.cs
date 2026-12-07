@@ -20,6 +20,8 @@ public static class RoleInfoDatabase
 {
     private static readonly Dictionary<RoleType, Sprite> roleSpriteCache =
         new Dictionary<RoleType, Sprite>();
+    private static RoleArtCatalog cachedRoleArtCatalog;
+    private static bool searchedRoleArtCatalog;
 
     public static void RegisterRoleSprite(RoleType role, Sprite sprite)
     {
@@ -32,6 +34,8 @@ public static class RoleInfoDatabase
     public static void ClearSpriteCache()
     {
         roleSpriteCache.Clear();
+        cachedRoleArtCatalog = null;
+        searchedRoleArtCatalog = false;
     }
 
     public static Sprite GetRoleSprite(RoleType role)
@@ -42,10 +46,14 @@ public static class RoleInfoDatabase
         }
 
         // 1. Tải từ RoleArtCatalog trong thư mục Resources nếu có
-        RoleArtCatalog catalog = Resources.Load<RoleArtCatalog>("RoleArtCatalog");
-        if (catalog != null)
+        if (!searchedRoleArtCatalog || cachedRoleArtCatalog == null)
         {
-            Sprite s = catalog.GetSprite(role);
+            cachedRoleArtCatalog = Resources.Load<RoleArtCatalog>(RoleArtCatalog.ResourcesLoadPath);
+            searchedRoleArtCatalog = true;
+        }
+        if (cachedRoleArtCatalog != null)
+        {
+            Sprite s = cachedRoleArtCatalog.GetSprite(role);
             if (s != null)
             {
                 roleSpriteCache[role] = s;
@@ -151,7 +159,9 @@ public static class RoleInfoDatabase
         { RoleType.DeathHerald, "Assets/Art/yeu_quai/chan tinh render.png" }
     };
 
-    private static Sprite LoadEditorSprite(string path)
+    public static IReadOnlyDictionary<RoleType, string> EditorArtPaths => editorArtPaths;
+
+    public static Sprite LoadEditorSprite(string path)
     {
         if (string.IsNullOrEmpty(path)) return null;
         Sprite s = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>(path);
@@ -576,41 +586,5 @@ public static class RoleInfoDatabase
     public static string GetLocalizedRoleName(RoleType role)
     {
         return GetRoleInfo(role).DisplayName;
-    }
-}
-
-[Serializable]
-public class RoleArtCatalog : ScriptableObject
-{
-    [Serializable]
-    public class RoleArtEntry
-    {
-        public RoleType role;
-        public Sprite sprite;
-    }
-
-    [SerializeField]
-    public List<RoleArtEntry> entries = new List<RoleArtEntry>();
-
-    public Sprite GetSprite(RoleType role)
-    {
-        if (entries == null) return null;
-        var entry = entries.Find(e => e != null && e.role == role);
-        return entry?.sprite;
-    }
-
-    public void SetSprite(RoleType role, Sprite sprite)
-    {
-        if (sprite == null) return;
-        if (entries == null) entries = new List<RoleArtEntry>();
-        var entry = entries.Find(e => e != null && e.role == role);
-        if (entry != null)
-        {
-            entry.sprite = sprite;
-        }
-        else
-        {
-            entries.Add(new RoleArtEntry { role = role, sprite = sprite });
-        }
     }
 }
