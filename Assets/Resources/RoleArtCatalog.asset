@@ -1,0 +1,71 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d4f8e9a1b2c34d5e9f0123456789abcd, type: 3}
+  m_Name: RoleArtCatalog
+  m_EditorClassIdentifier: Assembly-CSharp::RoleArtCatalog
+  entries:
+  - role: 0
+    sprite: {fileID: 947578348558731941, guid: 382a9d604d21e4641aa70cdb3205e92c, type: 3}
+  - role: 1
+    sprite: {fileID: 2168535566324570039, guid: 90dbea8c1af61cc4dad18e0cd0cee62a, type: 3}
+  - role: 2
+    sprite: {fileID: 947578348558731941, guid: 382a9d604d21e4641aa70cdb3205e92c, type: 3}
+  - role: 3
+    sprite: {fileID: 947578348558731941, guid: 382a9d604d21e4641aa70cdb3205e92c, type: 3}
+  - role: 4
+    sprite: {fileID: 947578348558731941, guid: 382a9d604d21e4641aa70cdb3205e92c, type: 3}
+  - role: 5
+    sprite: {fileID: 947578348558731941, guid: 382a9d604d21e4641aa70cdb3205e92c, type: 3}
+  - role: 6
+    sprite: {fileID: 4992050002386134146, guid: 2d83ced6bf1156a4eb435befcbe996df, type: 3}
+  - role: 7
+    sprite: {fileID: 8943576514099077654, guid: ecf9c275145ba634e9b2fa434f9089ab, type: 3}
+  - role: 8
+    sprite: {fileID: 213041425280853577, guid: 293f01dcc05e09d4a8a9e8ab9e982aa3, type: 3}
+  - role: 9
+    sprite: {fileID: 7687239770467354918, guid: 5fc37ed247c90f34a835cba05b982280, type: 3}
+  - role: 10
+    sprite: {fileID: -2326446960008697785, guid: 91a4171e3240f2b4bbc79510cc6339c7, type: 3}
+  - role: 11
+    sprite: {fileID: -4358827385008205289, guid: c70c70f560da81449b1818dc1929800f, type: 3}
+  - role: 12
+    sprite: {fileID: -1920108641507310088, guid: 467de7fa84ef9dd46903484afe8d0587, type: 3}
+  - role: 13
+    sprite: {fileID: 1058011069058626169, guid: 89b48e8c059578a49a92042eb87af57e, type: 3}
+  - role: 14
+    sprite: {fileID: 6625746258922755509, guid: bec9d2cb682348641b40957e0a1d5966, type: 3}
+  - role: 15
+    sprite: {fileID: 6337997061688551433, guid: 2c343717415d49e43b73111d640f93cf, type: 3}
+  - role: 16
+    sprite: {fileID: 881209818220074993, guid: a8ef0f1cba33cb4478c440e6027a5258, type: 3}
+  - role: 17
+    sprite: {fileID: -5453897668719824225, guid: a77c135eb0f21f74b822ee38149ba346, type: 3}
+  - role: 18
+    sprite: {fileID: 213041425280853577, guid: 293f01dcc05e09d4a8a9e8ab9e982aa3, type: 3}
+  - role: 19
+    sprite: {fileID: 7687239770467354918, guid: 5fc37ed247c90f34a835cba05b982280, type: 3}
+  - role: 20
+    sprite: {fileID: 5405130681228901155, guid: 5ce9db98e50450c409cbe137cf4ef7a7, type: 3}
+  - role: 21
+    sprite: {fileID: 5405130681228901155, guid: 5ce9db98e50450c409cbe137cf4ef7a7, type: 3}
+  - role: 22
+    sprite: {fileID: -1343586721636839272, guid: 3eb50a835a1a8d64d8873d1c173597c8, type: 3}
+  - role: 23
+    sprite: {fileID: 2284491289975018201, guid: 52af3bca02e204143aae80a31228c9b4, type: 3}
+  - role: 24
+    sprite: {fileID: 5405130681228901155, guid: 5ce9db98e50450c409cbe137cf4ef7a7, type: 3}
+  - role: 25
+    sprite: {fileID: -1230826433053093479, guid: 0105bd8662c517b419e23b2a616973cf, type: 3}
+  - role: 26
+    sprite: {fileID: -1230826433053093479, guid: 0105bd8662c517b419e23b2a616973cf, type: 3}
+  - role: 27
+    sprite: {fileID: 8943576514099077654, guid: ecf9c275145ba634e9b2fa434f9089ab, type: 3}
